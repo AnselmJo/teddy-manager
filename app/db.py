@@ -130,6 +130,11 @@ MIGRATIONS = [
     ("media", "podcast_id", "INTEGER"),
     ("media", "guid", "TEXT NOT NULL DEFAULT ''"),
     ("media", "published", "REAL"),
+    # Kategorien (Schlaflieder, Weihnachten …): automatisch eingeordnet, von Hand änderbar
+    ("media", "cat_at", "REAL"),                             # Zeitpunkt der automatischen Einordnung (NULL = offen)
+    ("media", "cat_manual", "INTEGER NOT NULL DEFAULT 0"),   # 1 = von Hand gesetzt, Automatik lässt den Titel in Ruhe
+    ("media", "ai_at", "REAL"),                              # Zeitpunkt, zu dem eine KI den Titel bewertet hat
+    ("tonies", "category_id", "INTEGER"),                    # Thema des Tonies (Vorauswahl beim Hinzufügen)
 ]
 
 EXTRA_SCHEMA = """
@@ -151,6 +156,20 @@ CREATE TABLE IF NOT EXISTS podcasts(
   last_check REAL,
   created REAL NOT NULL,
   deleted_at REAL
+);
+CREATE TABLE IF NOT EXISTS categories(
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL,
+  words TEXT NOT NULL DEFAULT '',  -- Stichwörter, durch Komma getrennt
+  pos INTEGER NOT NULL DEFAULT 0,
+  created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS media_categories(
+  media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+  category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+  source TEXT NOT NULL,            -- rule | ai | manual
+  PRIMARY KEY(media_id, category_id)
 );
 CREATE TABLE IF NOT EXISTS import_jobs(
   id INTEGER PRIMARY KEY,

@@ -37,13 +37,37 @@ in seiner Farbe (auch in TeddyCloud).
   (unbekannte Figuren: „Einrichten“). Einstellungen → Verlauf zeigt die letzten Aufleg-Ereignisse. Gelesen wird
   TeddyClouds Log über einen nur lesenden Docker-Socket-Proxy (Dienst `teddy-manager-logs`); eine Zuordnung zur
   einzelnen Box gibt das Log nicht her.
-- **Kinderansicht** (Einstellungen → Kinderansicht): unten erscheint der Tab „Kinder“ mit großen Kacheln und einem
-  großen Player mit Kapitel-Tasten. Verlassen: Schloss-Symbol – mit PIN (falls gesetzt), sonst 1,5 s gedrückt halten.
+- **Kinderansicht** (Einstellungen → Kinderansicht öffnen): große Kacheln und ein großer Player mit Kapitel-Tasten,
+  im Vollbild, wo der Browser es erlaubt; die Zurück-Taste bleibt in der Ansicht. Verlassen: Knopf „Halten zum Beenden“ oben rechts gedrückt halten, bis er rot ist – danach PIN, falls gesetzt.
+- **Kategorien** (eigene, je mit Stichwörtern): Lieder werden automatisch eingeordnet –
+  anhand von Stichwörtern in Titel, Interpret und Album, kostenlos und offline. In der Bibliothek filtern die farbigen
+  Chips (hinter einem Schalter); beim „Titel hinzufügen“ ist das Thema des Tonies vorausgewählt (aus dem Namen erraten,
+  z. B. „Einschlaflieder“), „Ungenutzt“ zeigt nur Lieder, die noch auf keinem Tonie sind, und eine Zahl zeigt, auf wie
+  vielen Tonies ein Lied schon ist. „Alle auswählen“ übernimmt alle passenden Lieder. Im Titel lassen sich Kategorien antippen (bleibt dann so).
+  Kategorien und Stichwörter: Einstellungen → Kategorien.
+- **KI per Kopieren & Einfügen (kostenlos):** Liste kopieren, in die kostenlose Version von ChatGPT, Claude oder
+  Gemini einfügen, Antwort zurück einfügen – ohne Konto-Verknüpfung und ohne Schlüssel. Die Anfrage enthält die
+  vorhandenen Kategorien; passt keine, schlägt die KI neue vor (mit Stichwörtern), und ohne Kategorien legt sie einen
+  ersten Satz an. Rangfolge: von Hand vor Stichwörtern vor KI, auch beim Neu-Einordnen.
+- **Doppelte Lieder** (Bibliothek): gleicher Titel und Interpret bei ähnlicher Länge oder gleiches YouTube-Video;
+  Zusammenführen behält eines und ersetzt die anderen in allen Tonies.
+- **Handy-Player:** Sperrbildschirm- und Kopfhörertasten mit Kapiteln, Schlaftimer (Minuten oder Kapitelende) und
+  „Aufs Handy laden“ zum Hören ohne Verbindung (nur über die https-Adresse mit einem Zertifikat, dem das Handy vertraut; unterwegs dieselbe Adresse oder das App-Symbol öffnen – die App startet aus dem Speicher).
+- **KI-Dienst (optional, aus):** ordnet auch Lieder ohne passende Stichwörter ein. Kostenlos mit [Ollama](https://ollama.com)
+  auf einem Rechner im Heimnetz (`ollama pull llama3.2`, Adresse z. B. `http://mein-pc:11434`, Modell `llama3.2`);
+  geht mit jedem Dienst mit OpenAI-kompatibler Schnittstelle. Gesendet werden nur Titel, Interpret und Album. Ist die
+  KI nicht erreichbar, bleibt es bei den Stichwörtern.
 - **Weiterhören:** Bei längeren Inhalten (ab 10 min) merkt sich das Handy die Stelle; beim nächsten Abspielen geht es
   dort weiter („Von vorn“ im Hinweis setzt zurück).
 - **Abspielen am Handy:** ▶ am Bild spielt den Tonie so, wie TeddyCloud ihn der Box liefert – mit Kapiteln (⏮ ⏭
   im Mini-Player) und spulbar. Auch Original- und Kreativ-Tonies (Original & Kreativ → ▶), sofern die Box ihren
   Inhalt schon geladen hat.
+- **Kapitel einzeln:** Kapitel-Symbol bei jeder Figur (bei Custom-Tonies unter „Mehr“): ab einem Kapitel abspielen
+  oder ausgewählte Kapitel unverändert herunterladen (eines als Ogg, mehrere als ZIP; Herunterladen ab TeddyCloud 0.7.1).
+- **Verbindung zu TeddyCloud:** Der Teddy Manager prüft alle 30 s, ob TeddyCloud erreichbar ist, wiederholt
+  Anfragen bei kurzen Aussetzern, zeigt sonst oben einen Hinweis und baut Tonies, die deshalb gescheitert sind,
+  automatisch neu, sobald TeddyCloud wieder da ist. Einstellungen → TeddyCloud zeigt Stand und Version, gleicht alle
+  Boxen ab, aktualisiert die Tonie-Liste und nimmt die Anmeldung auf, falls in TeddyCloud die Web-Anmeldung an ist.
 - **Gleich laut** (Standard: an) gleicht beim Bauen alle Titel an (EBU R128; bei Import-Titeln zweistufig mit
   gespeicherter Messung).
 - **Einschlafmodus** (pro Tonie, nur Playlist): Der Tonie wird über die gewählte Dauer (15–90 min) gleichmäßig
@@ -311,22 +335,50 @@ wiederhergestellt.
 ## Update
 
 ```bash
-./update.sh
+./update.sh                     # Teddy Manager
+scripts/update-teddycloud.sh    # TeddyCloud
 ```
 
-Das Skript sichert die DB, merkt sich das laufende Image als `teddy-manager:previous`, baut neu, startet und
-prüft `/api/health`. Startet die neue Version nicht, geht es automatisch zurück zur vorherigen.
-Hat das Verzeichnis ein Git-Remote, holt es vorher den neuesten Stand (`git pull`); sonst wird der vorhandene
-Code gebaut (z. B. nach `rsync` vom Rechner). Datenbank-Änderungen migrieren beim Start automatisch.
+`update.sh` sichert die DB, merkt sich das laufende Image als `teddy-manager:previous`, holt die neue Version,
+startet und prüft `/api/health`. Startet die neue Version nicht, geht es automatisch zurück zur vorherigen.
+Woher die neue Version kommt: Steht in `.env` `IMAGE=ghcr.io/anselmjo/teddy-manager:latest`, wird das fertige
+Image von GitHub geladen (empfohlen). Sonst holt ein Git-Klon den neuesten Stand (`git pull`) und baut, oder der
+vorhandene Code wird gebaut (`./update.sh --build`, z. B. nach `rsync` vom Rechner). Datenbank-Änderungen migrieren
+beim Start automatisch.
+
+`scripts/update-teddycloud.sh` sichert TeddyClouds `config/` und `certs/` (nach `data/backups-teddycloud/`, die
+letzten 6 bleiben), lädt das neue Image, startet TeddyCloud neu und prüft: Der Teddy Manager muss TeddyCloud
+erreichen und ein kurzer Kodier-Test (eine Sekunde Stille) muss klappen. Sonst läuft automatisch wieder die
+vorherige Version. TeddyClouds Ordner wird unter `../teddycloud` erwartet (sonst `TEDDYCLOUD_DIR` in `.env`).
+
+### Automatische Updates (monatlich)
+
+Einmalig im Teddy-Manager-Ordner:
+
+```bash
+echo "IMAGE=ghcr.io/anselmjo/teddy-manager:latest" >> .env    # entfällt, wer selbst aus einem Git-Klon baut
+scripts/autoupdate.sh on        # am 1. jedes Monats: TeddyCloud um 4:00, Teddy Manager um 4:30
+scripts/autoupdate.sh on tm     # … oder nur den Teddy Manager
+scripts/autoupdate.sh off       # wieder aus
+```
+
+Das trägt zwei Zeilen in die Crontab des Benutzers ein (er braucht Docker-Rechte). Ergebnis und Protokoll:
+`data/update.log` und in der App unter Einstellungen → Updates.
+
+> **Raspberry Pi 4 und TeddyCloud 0.7.1:** Das Standard-Image startet dort nicht
+> ([teddycloud#589](https://github.com/toniebox-reverse-engineering/teddycloud/issues/589)), das Image
+> `latest_alpine` stürzt beim Kodieren ab. Das Update-Skript erkennt beides, lässt 0.7.0 laufen und versucht es im
+> nächsten Monat wieder.
 
 Der Container startet nach einem Neustart des Servers automatisch (`restart: unless-stopped`) und hat einen Healthcheck.
 
 ### TeddyCloud-Updates
-Getestet mit **TeddyCloud v0.7.0 (439225a)**; ⚙ zeigt die laufende Version und warnt bei einer anderen.
+Getestet mit **TeddyCloud v0.7.0 und v0.7.1**; Einstellungen → TeddyCloud zeigt die laufende Version.
 Genutzt werden nur diese Schnittstellen (alle auch von der TeddyCloud-Weboberfläche verwendet):
 `/api/getTagIndex`, `/api/getTagInfo`, `/content/json/set/<ruid>`, `/api/fileEncode`, `/api/fileIndexV2`,
 `/api/toniesCustomJsonUpsert`, `/api/toniesCustomJsonDelete`, `/api/toniesJsonReload`,
-`/api/settings/get/internal.version.id`. Nach einem TeddyCloud-Update einen Tonie ↻ neu bauen und prüfen.
+`/api/settings/get/internal.version.id`, `/api/settings/set`, `/api/triggerWriteConfig`, `/api/toniesJsonUpdate`,
+`/content/download/…?tracks=` (Kapitel, ab 0.7.1), `/api/auth/login` (nur mit Web-Anmeldung).
 
 Hinweis: TeddyCloud läuft mit dem Image-Tag `:latest` und kann sich daher bei jedem `docker compose pull`
 ändern. Wer das vermeiden will, setzt in TeddyClouds `docker-compose.yaml` eine feste Version.

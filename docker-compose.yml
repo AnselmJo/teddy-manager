@@ -14,7 +14,13 @@ services:
       TM_FOLDER: ${TM_FOLDER:-_teddy-manager}       # eigener Ordner in TeddyClouds library/
       IMG_FOLDER: ${IMG_FOLDER:-teddy-manager}      # eigener Ordner in TeddyClouds custom_img/
       # „Zuletzt aufgelegt“: TeddyCloud-Log über den Socket-Proxy lesen (leer lassen = aus)
-      UPDATE_REPO: ${UPDATE_REPO:-}               # z. B. user/teddy-manager – zeigt neue Versionen in den Einstellungen
+      UPDATE_REPO: ${UPDATE_REPO-AnselmJo/teddy-manager}   # zeigt neue Versionen in den Einstellungen (leer = aus)
+      IMAGE: ${IMAGE:-}                           # nur zur Anzeige: woher Updates kommen
+      TC_USER: ${TC_USER:-}                       # nur nötig, wenn in TeddyCloud die Web-Anmeldung an ist
+      TC_PASS: ${TC_PASS:-}
+      AI_URL: ${AI_URL:-}                         # optional: KI für Kategorien (OpenAI-kompatibel, z. B. Ollama)
+      AI_MODEL: ${AI_MODEL:-}
+      AI_KEY: ${AI_KEY:-}
       TC_LOG_URL: ${TC_LOG_URL-http://teddy-manager-logs:2375/containers/${TEDDYCLOUD_CONTAINER:-teddycloud}/logs}
     volumes:
       - ./data:/data                                              # eigene DB, Logs, Sicherungen, yt-dlp

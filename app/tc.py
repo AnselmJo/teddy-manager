@@ -1,4 +1,4 @@
-"""Client für die TeddyCloud-HTTP-API (getestet mit v0.7.0).
+"""Client für die TeddyCloud-HTTP-API (getestet mit v0.7.0 und v0.7.1).
 
 Genutzte Endpunkte (alle auch von der TeddyCloud-Weboberfläche verwendet):
   GET  /api/getTagIndex, /api/getTagInfo?ruid=
@@ -6,14 +6,22 @@ Genutzte Endpunkte (alle auch von der TeddyCloud-Weboberfläche verwendet):
   POST /api/fileEncode?special=library       (source=… mehrfach, target=…)  -> TAF, ein Kapitel je Quelle
   GET  /api/fileIndexV2?special=library&path=
   POST /api/toniesCustomJsonUpsert, /api/toniesCustomJsonDelete
-  GET  /api/toniesJsonReload
+  GET  /api/toniesJsonReload, /api/toniesJsonUpdate, /api/triggerWriteConfig
+  GET  /content/download/<pfad>?tracks=      (einzelne Kapitel, ab 0.7.1)
+  POST /api/auth/login                       (nur wenn in TeddyCloud die Web-Anmeldung aktiv ist, ab 0.7.1)
+
+Verbindung: eine gemeinsame Verbindung (Cookies bleiben erhalten), kurze Wiederholungen bei Netzwerkfehlern,
+Anmeldung bei HTTP 401 mit den hinterlegten Zugangsdaten. STATE hält fest, ob TeddyCloud erreichbar ist.
 """
 import json
 import logging
+import os
+import threading
+import time
 
 import httpx
 
-from . import config
+from . import config, db
 
 log = logging.getLogger("tc")
 
@@ -22,20 +30,159 @@ class TCError(Exception):
     pass
 
 
+class AuthRequired(TCError):
+    """TeddyCloud verlangt eine Anmeldung (Web-Login aktiv), Zugangsdaten fehlen oder sind falsch."""
+
+
 class DuplicateAudioId(TCError):
     """Ein fremder Eintrag in tonies.custom.json beschreibt dieselbe TAF (audio_id+hash)."""
 
 
-def _client(timeout):
-    return httpx.Client(base_url=config.TC_URL, timeout=timeout)
+STATE = {"ok": None, "since": None, "error": "", "auth": False, "version": None, "checked": None}
+_lock = threading.Lock()
+_shared = {"client": None}
+RETRIES = (0.5, 1.5, 4.0)       # Wartezeiten zwischen Versuchen bei Netzwerkfehlern
 
 
-def _call(method, path, *, params=None, data=None, json_body=None, content=None, timeout=30.0):
+def credentials():
+    return ((db.get_setting("tc_user") or os.environ.get("TC_USER", "")).strip(),
+            db.get_setting("tc_pass") or os.environ.get("TC_PASS", ""))
+
+
+def _client(timeout=None):
+    """Gemeinsamer Client (Verbindungen und Anmelde-Cookie werden wiederverwendet)."""
+    with _lock:
+        if _shared["client"] is None:
+            _shared["client"] = httpx.Client(base_url=config.TC_URL, timeout=30.0,
+                                             limits=httpx.Limits(max_connections=8, max_keepalive_connections=4))
+        return _shared["client"]
+
+
+def _reset_client():
+    """Neue Verbindung für alle folgenden Anfragen. Die alte wird erst später geschlossen, damit laufende Anfragen
+    anderer Threads (z. B. ein langes Kodieren) nicht abbrechen."""
+    with _lock:
+        c, _shared["client"] = _shared["client"], None
+    if c:
+        t = threading.Timer(600, lambda: _close_quietly(c))
+        t.daemon = True
+        t.start()
+
+
+def _close_quietly(c):
     try:
-        with _client(timeout) as c:
-            r = c.request(method, path, params=params, data=data, json=json_body, content=content)
+        c.close()
+    except Exception:
+        pass
+
+
+def _mark(ok, error=""):
+    was = STATE["ok"]
+    STATE.update(ok=ok, error=error, checked=time.time())
+    if ok != was:
+        STATE["since"] = time.time()
+        if was is not None:
+            log.warning("TeddyCloud %s%s", "wieder erreichbar" if ok else "nicht erreichbar", f": {error}" if error else "")
+        for cb in list(_listeners):
+            try:
+                cb(ok, was)
+            except Exception:
+                log.exception("Listener")
+
+
+_listeners = []
+
+
+def on_change(cb):
+    """cb(ok, vorher) wird aufgerufen, wenn TeddyCloud erreichbar/unerreichbar wird (vorher None = erster Check)."""
+    _listeners.append(cb)
+
+
+def login():
+    user, pw = credentials()
+    if not user:
+        raise AuthRequired("TeddyCloud verlangt eine Anmeldung – Benutzer und Passwort in den Einstellungen hinterlegen.")
+    try:
+        r = _client().post("/api/auth/login", json={"username": user, "password": pw}, timeout=10)
     except httpx.HTTPError as e:
-        raise TCError(f"TeddyCloud nicht erreichbar ({type(e).__name__}: {e})") from e
+        raise TCError(f"TeddyCloud nicht erreichbar ({type(e).__name__})") from e
+    if r.status_code != 200:
+        STATE["auth"] = True
+        raise AuthRequired(f"Anmeldung bei TeddyCloud fehlgeschlagen (HTTP {r.status_code}).")
+    try:   # Token zusätzlich als Bearer merken (Cookie kommt ohnehin)
+        tok = (r.json() or {}).get("token") or (r.json() or {}).get("access_token")
+    except ValueError:
+        tok = None
+    if tok:
+        _client().headers["Authorization"] = f"Bearer {tok}"
+    STATE["auth"] = False
+    log.info("Bei TeddyCloud angemeldet (%s)", user)
+
+
+def auth_headers():
+    """Für direkte Abrufe (Audio-Proxy): Anmelde-Cookie bzw. Token der gemeinsamen Verbindung."""
+    c = _client()
+    h = {}
+    if "Authorization" in c.headers:
+        h["Authorization"] = c.headers["Authorization"]
+    cookie = "; ".join(f"{k}={v}" for k, v in c.cookies.items())
+    if cookie:
+        h["Cookie"] = cookie
+    return h
+
+
+def request(method, path, *, params=None, data=None, json_body=None, content=None, headers=None, timeout=30.0,
+            idempotent=None):
+    """Anfrage mit Wiederholung bei Netzwerkfehlern und Anmeldung bei 401. Gibt die Antwort (jeder Status) zurück.
+    Nicht idempotente Anfragen (POST) werden nur wiederholt, wenn die Verbindung gar nicht zustande kam."""
+    idempotent = method == "GET" if idempotent is None else idempotent
+    logged_in = False
+    attempt = 0
+    while True:
+        try:
+            r = _client().request(method, path, params=params, data=data, json=json_body, content=content,
+                                  headers=headers, timeout=timeout)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError, httpx.ReadError,
+                httpx.ReadTimeout, httpx.PoolTimeout) as e:
+            safe = idempotent or isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+            if safe and attempt < len(RETRIES):
+                if isinstance(e, (httpx.RemoteProtocolError, httpx.ReadError)):
+                    _reset_client()   # abgebrochene Keep-Alive-Verbindung (z. B. nach TeddyCloud-Neustart)
+                time.sleep(RETRIES[attempt])
+                attempt += 1
+                continue
+            msg = f"TeddyCloud nicht erreichbar ({type(e).__name__}: {e})"
+            _mark(False, msg)
+            raise TCError(msg) from e
+        except httpx.HTTPError as e:
+            msg = f"TeddyCloud nicht erreichbar ({type(e).__name__}: {e})"
+            _mark(False, msg)
+            raise TCError(msg) from e
+        except RuntimeError as e:          # Client wurde inzwischen geschlossen -> mit neuem noch einmal
+            if attempt < len(RETRIES):
+                _reset_client()
+                attempt += 1
+                continue
+            raise TCError(f"TeddyCloud-Verbindung: {e}") from e
+        if r.status_code == 401 and not logged_in and path != "/api/auth/login":
+            STATE["auth"] = True
+            try:
+                login()
+            except AuthRequired as e:
+                _mark(True)
+                STATE["auth"] = True
+                raise
+            logged_in = True
+            continue
+        if r.status_code != 401:
+            STATE["auth"] = False
+        _mark(True)
+        return r
+
+
+def _call(method, path, *, params=None, data=None, json_body=None, content=None, timeout=30.0, idempotent=None):
+    r = request(method, path, params=params, data=data, json_body=json_body, content=content, timeout=timeout,
+                idempotent=idempotent)
     if r.status_code != 200:
         raise TCError(f"TeddyCloud {method} {path} -> HTTP {r.status_code}: {r.text.strip()[:300]}")
     return r
@@ -60,7 +207,7 @@ def tag_info(ruid):
 
 def content_set(ruid, **fields):
     data = {k: ("true" if v is True else "false" if v is False else str(v)) for k, v in fields.items()}
-    _call("POST", f"/content/json/set/{ruid}", data=data)
+    _call("POST", f"/content/json/set/{ruid}", data=data, idempotent=True)
 
 
 def encode(sources, target, timeout):
@@ -76,12 +223,8 @@ def file_index(path):
 
 
 def custom_upsert(entry):
-    try:
-        with _client(30) as c:
-            r = c.post("/api/toniesCustomJsonUpsert", content=json.dumps(entry, ensure_ascii=False).encode(),
-                       headers={"Content-Type": "application/json"})
-    except httpx.HTTPError as e:
-        raise TCError(f"TeddyCloud nicht erreichbar ({e})") from e
+    r = request("POST", "/api/toniesCustomJsonUpsert", content=json.dumps(entry, ensure_ascii=False).encode(),
+                headers={"Content-Type": "application/json"}, idempotent=True)
     if r.status_code == 400 and "Duplicate audio_id" in r.text:
         raise DuplicateAudioId(r.text.strip()[:300])
     if r.status_code != 200:
@@ -89,11 +232,7 @@ def custom_upsert(entry):
 
 
 def custom_delete(models):
-    try:
-        with _client(30) as c:
-            r = c.post("/api/toniesCustomJsonDelete", json={"models": models})
-    except httpx.HTTPError as e:
-        raise TCError(f"TeddyCloud nicht erreichbar ({e})") from e
+    r = request("POST", "/api/toniesCustomJsonDelete", json_body={"models": models}, idempotent=True)
     # 4xx, wenn der Eintrag nicht (mehr) existiert -> für uns gleichbedeutend mit Erfolg
     if r.status_code >= 500:
         raise TCError(f"Eintrag konnte nicht gelöscht werden: {r.text.strip()[:300]}")
@@ -114,12 +253,47 @@ def box_setting(box_id, key):
 
 def set_box_setting(box_id, key, value):
     """Wird der Box beim nächsten Abgleich (Freshness-Check) mitgeschickt."""
-    _call("POST", f"/api/settings/set/{key}", params={"overlay": box_id}, content=str(value).encode())
+    _call("POST", f"/api/settings/set/{key}", params={"overlay": box_id}, content=str(value).encode(), idempotent=True)
     # TeddyCloud 0.7.0 schickt „OK“ mit Content-Length 0 (Antwort kommt leer an) – daher Wert zurücklesen
     got = box_setting(box_id, key)
     if got != str(value):
         raise TCError(f"Einstellung {key} nicht übernommen (gesetzt {value}, gelesen {got or '–'})")
 
 
+def save_settings():
+    """TeddyCloud hält per API gesetzte Werte nur im Speicher; ohne Speichern sind sie nach dem nächsten
+    Neustart weg (die eigene Weboberfläche ruft dafür ebenfalls triggerWriteConfig auf)."""
+    _call("GET", "/api/triggerWriteConfig")
+
+
+def version():
+    return _call("GET", "/api/settings/get/internal.version.id", timeout=8).text.strip()[:40]
+
+
+def update_tonies_json():
+    """Offizielle Figurenliste (tonies.json) in TeddyCloud neu herunterladen."""
+    _call("GET", "/api/toniesJsonUpdate", timeout=120)
+
+
 def ping():
-    _call("GET", "/api/getBoxes", timeout=5)
+    """Erreichbarkeit prüfen und Version merken (für Statusanzeige und Überwachung)."""
+    try:
+        STATE["version"] = version()
+        return True
+    except AuthRequired:
+        return True
+    except TCError:
+        return False
+
+
+def _monitor():
+    while True:
+        try:
+            ping()
+        except Exception:
+            log.exception("TeddyCloud-Überwachung")
+        time.sleep(30 if STATE["ok"] else 10)
+
+
+def start_monitor():
+    threading.Thread(target=_monitor, daemon=True, name="tc-monitor").start()

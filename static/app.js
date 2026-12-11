@@ -22,7 +22,7 @@ function icon(name, cls = "") {
   s.setAttribute("class", "ic " + cls);
   s.setAttribute("aria-hidden", "true");
   const u = document.createElementNS(SVGNS, "use");
-  u.setAttribute("href", `/static/vendor/icons.svg?v=11#i-${name}`);
+  u.setAttribute("href", `/static/vendor/icons.svg?v=16#i-${name}`);
   s.append(u);
   return s;
 }
@@ -31,7 +31,7 @@ function h(tag, attrs, ...kids) {
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v == null || v === false) continue;
     if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else if (k === "style" && typeof v === "object") for (const [sk, sv] of Object.entries(v)) sk.startsWith("--") ? el.style.setProperty(sk, sv) : (el.style[sk] = sv);
     else if (k === "class") el.className = v;
     else if (v === true) el.setAttribute(k, "");
     else el.setAttribute(k, v);
@@ -55,6 +55,20 @@ const kindIcon = (k) => (k === "geschichte" ? "book-open" : k === "podcast" ? "p
 const natCmp = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 const thumb = (url, ic, extra = {}) =>
   h("div", { class: "thumb", style: url ? { backgroundImage: `url("${url}")`, ...extra } : extra }, url ? "" : icon(ic));
+/* In die Zwischenablage – auch ohne https (dort fehlt navigator.clipboard) */
+function copyText(text) {
+  const ta = h("textarea", { readonly: true, style: { position: "fixed", top: "0", opacity: "0" } });
+  ta.value = text; document.body.append(ta); ta.select(); ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { /* weiter unten */ }
+  ta.remove();
+  if (!ok && navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).then(() => true, () => false);
+  return Promise.resolve(ok);
+}
+/* Kompakte Werkzeug-Kachel (Symbol über kurzer Beschriftung) – für Werkzeugleisten am Handy */
+const tool = (ic, label, onclick, extra = {}) => h(extra.href ? "a" : "button", { class: "act tool" + (extra.cls ? " " + extra.cls : ""),
+  onclick, disabled: extra.disabled, href: extra.href, target: extra.href ? "_blank" : undefined, rel: extra.href ? "noopener" : undefined,
+  title: label }, icon(ic), h("span", {}, label));
 const btn = (ic, label, onclick, cls = "btn") => h("button", { class: cls, onclick }, ic ? icon(ic) : "", label || "");
 
 async function api(path, opts = {}) {
@@ -64,6 +78,8 @@ async function api(path, opts = {}) {
   let r;
   try { r = await fetch(path, o); } catch (e) { if (!opts.quiet) toast(t("noConn"), { err: true }); throw e; }
   if (r.status === 401) { showPin(); throw new Error("PIN"); }
+  offBanner(!!r.headers.get("X-TM-Offline"));
+  if (!r.headers.get("X-TM-Offline")) tcBanner(r.headers.get("X-TC"));
   const data = r.headers.get("content-type")?.includes("json") ? await r.json() : await r.text();
   if (!r.ok) {
     const msg = (data && data.detail) || `${r.status}`;
@@ -129,7 +145,8 @@ function miniPlayer(title) {
       ch ? h("button", { class: "row-btn", "aria-label": "Next", onclick: () => jumpChapter(1) }, icon("chevron-right")) : "",
       h("div", { class: "mini-main" }, h("div", { class: "mini-title" }), ch ? h("div", { class: "mini-chapter" }) : "",
         h("div", { class: "mini-line" }, range, h("span", { class: "mini-time" }, "0:00"))),
-      h("button", { class: "row-btn", "aria-label": "Close", onclick: () => { player.pause(); player.removeAttribute("src"); playingId = null; mini.remove(); setPlayIcons(); } }, icon("x")));
+      h("button", { class: "row-btn mini-sleep" + (sleepT ? " on" : ""), "aria-label": t("ptimer"), onclick: openSleepTimer }, icon("moon"), h("span", { class: "mini-sleep-left" })),
+      h("button", { class: "row-btn", "aria-label": "Close", onclick: () => { player.pause(); player.removeAttribute("src"); playingId = null; setSleep(null, true); mini.remove(); setPlayIcons(); } }, icon("x")));
     document.body.append(mini);
   }
   mini.querySelector(".mini-title").textContent = title || "";
@@ -160,9 +177,11 @@ player.addEventListener("timeupdate", () => {
 player.addEventListener("pause", () => playingId && resumeSet(playingId, player.currentTime, player.duration));
 player.addEventListener("ended", () => playingId && resumeSet(playingId, 0, 0));
 
-function playToggle(id, url, title, chs = []) {
+function playToggle(id, url, title, chs = [], art = "") {
   if (playingId === id) { player.paused ? player.play() : player.pause(); return; }
   chapters = chs || [];
+  nowPlaying = { title: title || "", art };
+  updateSession(true);
   player.src = url;
   const saved = resumeGet(id);
   if (saved && saved.pos > 15) {
@@ -178,14 +197,135 @@ player.addEventListener("pause", setPlayIcons);
 player.addEventListener("play", setPlayIcons);
 player.addEventListener("ended", () => { setPlayIcons(); });
 /* Ganze Figur am Handy abspielen (Custom-, Original- und Kreativ-Tonies), mit Kapiteln */
-async function playTag(ruid, fallbackTitle) {
+async function playTag(ruid, fallbackTitle, art = "") {
   const info = await api(`/api/tags/${ruid}/chapters`);
   if (!info.playable) { toast(t("notOnServer"), { err: true }); return; }
-  playToggle("t" + ruid, `/api/tags/${ruid}/play`, fallbackTitle || info.title, info.chapters);
+  playToggle("t" + ruid, `/api/tags/${ruid}/play`, fallbackTitle || info.title, info.chapters, art);
 }
 
-const playBtn = (id, url, title = "") => h("button", { class: "row-btn play-btn", "data-pid": id, "aria-label": "Play",
-  onclick: (e) => { e.stopPropagation(); playToggle(id, url, title); } }, icon(playingId === id && !player.paused ? "pause" : "play"));
+/* „v0.7.1“ >= [0, 7, 1]? */
+function verAtLeast(v, want) {
+  const m = String(v || "").match(/(\d+)\.(\d+)\.(\d+)/);
+  if (!m) return false;
+  for (let i = 0; i < 3; i++) if (+m[i + 1] !== want[i]) return +m[i + 1] > want[i];
+  return true;
+}
+/* Kapitel einer Figur: einzeln abspielen oder als Datei laden (1 Kapitel .ogg, mehrere .zip; TeddyCloud ab 0.7.1) */
+async function openChapters(ruid, title, art = "") {
+  const info = await api(`/api/tags/${ruid}/chapters`);
+  if (!info.playable) { toast(t("notOnServer"), { err: true }); return; }
+  const chs = info.chapters;
+  const name = title || info.title;
+  const chosen = new Set();
+  const tcv = await api("/api/settings", { quiet: true }).then((x) => x.tc_version).catch(() => "");
+  const ok = verAtLeast(tcv, [0, 7, 1]);
+  const dl = h("a", { class: "btn primary block", download: "" }, icon("download"), t("chDownload"));
+  const list = h("ul", { class: "list" });
+  const refresh = () => {
+    const n = [...chosen].sort((a, b) => a - b);
+    dl.classList.toggle("disabled", !n.length || !ok);
+    dl.href = n.length ? `/api/tags/${ruid}/tracks?n=${n.join(",")}` : "#";
+    dl.replaceChildren(icon("download"), n.length > 1 ? t("chDownloadN", { n: n.length }) : t("chDownload"));
+  };
+  const playFrom = (start) => {
+    const id = "t" + ruid;
+    if (playingId !== id) playToggle(id, `/api/tags/${ruid}/play`, name, chs, art);
+    const seek = () => { player.currentTime = start; if (player.paused) player.play().catch(() => {}); };
+    player.readyState >= 1 ? seek() : player.addEventListener("loadedmetadata", seek, { once: true });
+  };
+  list.append(...chs.map((c, i) => {
+    const len = (chs[i + 1] ? chs[i + 1].start : null) ?? null;
+    const box = h("input", { type: "checkbox", onclick: (e) => e.stopPropagation(), onchange: (e) => { e.target.checked ? chosen.add(i + 1) : chosen.delete(i + 1); refresh(); } });
+    return h("li", { class: "row clickable", onclick: () => box.click() },
+      box, String(c.title).trim() === String(i + 1) ? "" : h("span", { class: "ch-no" }, String(i + 1)),
+      h("div", { class: "main" }, h("div", { class: "t" }, c.title), h("div", { class: "s" }, fmt(c.start), len != null ? " – " + fmt(len) : "")),
+      h("button", { class: "row-btn", "aria-label": t("chPlay"), onclick: (e) => { e.stopPropagation(); playFrom(c.start); } }, icon("play")));
+  }));
+  refresh();
+  openSheet(name, h("p", { class: "muted small" }, ok ? t("chText") : t("chNeedTc")), list, dl);
+}
+
+/* Sperrbildschirm und Kopfhörertasten (Media Session) */
+let nowPlaying = { title: "", art: "" }, sessionCh = -1, lastPos = 0;
+function updateSession(full) {
+  if (!("mediaSession" in navigator)) return;
+  const ch = chapters.length > 1 ? chapterAt(player.currentTime) : -1;
+  if (full || ch !== sessionCh) {
+    sessionCh = ch;
+    const art = nowPlaying.art ? [{ src: new URL(nowPlaying.art, location.href).href, sizes: "512x512" }] : [];
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: ch >= 0 ? chapters[ch].title : nowPlaying.title,
+        artist: ch >= 0 ? `${nowPlaying.title} · ${ch + 1}/${chapters.length}` : "Teddy Manager", album: nowPlaying.title, artwork: art });
+    } catch (e) { /* ältere Browser */ }
+  }
+  if (Date.now() - lastPos > 5000 && isFinite(player.duration) && navigator.mediaSession.setPositionState) {
+    lastPos = Date.now();
+    try { navigator.mediaSession.setPositionState({ duration: player.duration, position: Math.min(player.currentTime, player.duration), playbackRate: 1 }); } catch (e) { /* egal */ }
+  }
+}
+if ("mediaSession" in navigator) {
+  const on = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch (e) { /* nicht unterstützt */ } };
+  on("play", () => player.play());
+  on("pause", () => player.pause());
+  on("stop", () => player.pause());
+  on("previoustrack", () => (chapters.length > 1 ? jumpChapter(-1) : (player.currentTime = 0)));
+  on("nexttrack", () => chapters.length > 1 && jumpChapter(1));
+  on("seekbackward", (d) => { player.currentTime = Math.max(0, player.currentTime - (d.seekOffset || 15)); });
+  on("seekforward", (d) => { player.currentTime = Math.min(player.duration || 1e9, player.currentTime + (d.seekOffset || 15)); });
+  on("seekto", (d) => { if (d.seekTime != null) player.currentTime = d.seekTime; lastPos = 0; });
+  player.addEventListener("timeupdate", () => updateSession(false));
+  player.addEventListener("play", () => { navigator.mediaSession.playbackState = "playing"; });
+  player.addEventListener("pause", () => { navigator.mediaSession.playbackState = "paused"; });
+}
+
+/* Schlaftimer am Handy: nach x Minuten oder am Kapitelende leise ausblenden und anhalten */
+let sleepT = null;   // {end: ms | null, ch: Kapitelindex | null, label}
+function setSleep(v, quiet) {
+  sleepT = v;
+  const b = $("#mini .mini-sleep");
+  if (b) b.classList.toggle("on", !!v);
+  sleepTick();
+  if (!quiet) toast(v ? t("ptimerSet", { x: v.label }) : t("ptimerOffToast"));
+}
+function sleepTick() {
+  const el = $("#mini .mini-sleep-left");
+  if (el) el.textContent = sleepT && sleepT.end ? fmt(Math.max(0, (sleepT.end - Date.now()) / 1000)) : "";
+  if (!sleepT || player.paused || sleepT.fading) return;
+  // Kapitelende: schon 5 s vorher ausblenden, damit das nächste Kapitel nicht anklingt
+  const next = sleepT.end ? null : (chapters[sleepT.ch + 1] ? chapters[sleepT.ch + 1].start : player.duration);
+  const due = sleepT.end ? Date.now() >= sleepT.end
+    : chapterAt(player.currentTime) !== sleepT.ch || (isFinite(next) && next - player.currentTime <= 5);
+  if (!due) return;
+  sleepT.fading = true;
+  const v0 = player.volume;
+  let step = 0;
+  const f = setInterval(() => {      // 5 s sanft leiser
+    step++;
+    player.volume = Math.max(0, v0 * (1 - step / 25));
+    if (step >= 25) {
+      clearInterval(f); player.pause(); player.volume = v0;
+      if (next != null && isFinite(next) && next < player.duration) player.currentTime = next;   // beim Weiterhören: nächstes Kapitel
+      setSleep(null, true);
+    }
+  }, 200);
+}
+setInterval(sleepTick, 1000);
+player.addEventListener("ended", () => sleepT && setSleep(null, true));
+function openSleepTimer() {
+  const pick = (min) => {
+    closeSheet();
+    if (min === 0) setSleep(null);
+    else if (min === "ch") setSleep({ end: null, ch: chapterAt(player.currentTime), label: t("ptimerChapter") });
+    else setSleep({ end: Date.now() + min * 60000, label: `${min} min` });
+  };
+  const opts = [[0, t("ptimerOff")], [15, "15 min"], [30, "30 min"], [45, "45 min"], [60, "60 min"]];
+  if (chapters.length > 1) opts.push(["ch", t("ptimerChapter")]);
+  openSheet(t("ptimer"), h("div", { class: "timer-grid" }, ...opts.map(([v, l]) =>
+    h("button", { class: "btn" + ((!sleepT && v === 0) ? " primary" : ""), onclick: () => pick(v) }, v === 0 ? icon("x") : icon("moon"), l))));
+}
+
+const playBtn = (id, url, title = "", art = "") => h("button", { class: "row-btn play-btn", "data-pid": id, "aria-label": "Play",
+  onclick: (e) => { e.stopPropagation(); playToggle(id, url, title, [], art); } }, icon(playingId === id && !player.paused ? "pause" : "play"));
 const iconBtn = (ic, label, onclick, cls = "") => h("button", { class: "row-btn " + cls, "aria-label": label, title: label,
   onclick: (e) => { e.stopPropagation(); onclick(e); } }, icon(ic));
 
@@ -200,7 +340,7 @@ function showPin() {
     dots.textContent = "●".repeat(pin.length) + "○".repeat(4 - pin.length);
     if (pin.length === 4) {
       const r = await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
-      if (r.ok) { S.pinOpen = false; S.sheetClose = null; closeSheet(); if (S.afterPin) { location.hash = S.afterPin; S.afterPin = null; } else route(); }
+      if (r.ok) { S.pinOpen = false; S.sheetClose = null; closeSheet(); if (S.afterPin) { kidsLeaving = true; location.hash = S.afterPin; S.afterPin = null; } else route(); }
       else { pin = ""; dots.textContent = "○○○○"; toast(t("pinWrong"), { err: true }); }
     }
   };
@@ -208,6 +348,122 @@ function showPin() {
     h("span"), h("button", { onclick: () => press("0") }, "0"), h("button", { onclick: () => press("⌫") }, "⌫"));
   openSheet(t("pin"), h("div", { class: "pin" }, dots, pad));
   S.sheetClose = S.afterPin ? () => { S.pinOpen = false; S.afterPin = null; } : () => { S.pinOpen = false; setTimeout(showPin, 50); };
+}
+
+/* ---------- Aufs Handy laden (offline hören) ---------- */
+const OFF_KEY = "tm_off";
+const offIndex = () => { try { return JSON.parse(localStorage.getItem(OFF_KEY) || "{}"); } catch (e) { return {}; } };
+const offStore = (ix) => { try { localStorage.setItem(OFF_KEY, JSON.stringify(ix)); } catch (e) { /* egal */ } };
+const offOk = () => window.isSecureContext && "caches" in window && "serviceWorker" in navigator;
+const offBusy = {};   // ruid → Fortschritt 0..1
+/* Startet die App auch ohne Netz? Dafür muss der Service Worker laufen (braucht https mit vertrautem Zertifikat). */
+async function offReady() {
+  if (!offOk()) return { ok: false, why: t("offHttps") };
+  if (S.swErr) return { ok: false, why: /ssl|certif/i.test(S.swErr) ? t("offCert") : S.swErr };
+  try {
+    const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 4000))]);
+    if (!reg || !reg.active) return { ok: false, why: t("offNoSw") };
+    if (!navigator.serviceWorker.controller) return { ok: false, why: t("offReload") };
+    const shell = await caches.match("/");
+    return shell ? { ok: true } : { ok: false, why: t("offReload") };
+  } catch (e) { return { ok: false, why: String(e.message || e) }; }
+}
+function offReadyLine() {
+  const el = h("div", { class: "off-ready small muted" }, h("span", { class: "spin" }));
+  offReady().then((r) => el.replaceChildren(...(r.ok
+    ? [icon("check", "sm"), " ", t("offReadyOk", { url: location.origin })]
+    : [icon("triangle-alert", "sm"), " ", t("offNotReady"), ": ", r.why])));
+  return el;
+}
+/* Warnleiste: TeddyCloud nicht erreichbar oder verlangt Anmeldung (Antippen → Einstellungen) */
+function tcBanner(state) {
+  const el = $("#tcbar");
+  if (!state || document.body.classList.contains("kids")) { el?.remove(); return; }
+  const text = state === "auth" ? t("tcAuthBanner") : t("tcDownBanner");
+  if (el) { el.lastChild.textContent = text; return; }
+  document.body.append(h("a", { id: "tcbar", href: "#einstellungen/teddycloud" }, icon("triangle-alert", "sm"), h("span", {}, text)));
+}
+function offBanner(on) {
+  const el = $("#offbar");
+  if (!on) { el?.remove(); return; }
+  if (!el) document.body.append(h("div", { id: "offbar" }, icon("cloud-off", "sm"), h("span", {}, t("offBanner"))));
+}
+async function offSave(x, onProgress = () => {}) {
+  if (!offOk()) { toast(t("offHttps"), { err: true }); return false; }
+  if (offBusy[x.ruid] != null) return false;
+  offBusy[x.ruid] = 0;
+  try {
+    try { navigator.storage && navigator.storage.persist && await navigator.storage.persist(); } catch (e) { /* egal */ }
+    const url = `/api/tags/${x.ruid}/play`;
+    const r = await fetch(url + "?fresh=1", { cache: "no-store" });
+    if (!r.ok || !r.body) throw new Error(r.status);
+    const total = +r.headers.get("content-length") || 0;
+    let got = 0, last = 0;
+    const counted = r.body.pipeThrough(new TransformStream({ transform(chunk, ctl) {
+      got += chunk.length; ctl.enqueue(chunk);
+      if (total && Date.now() - last > 300) { last = Date.now(); offBusy[x.ruid] = got / total; onProgress(got / total); }
+    } }));
+    const c = await caches.open("tm-offline");
+    await c.put(url, new Response(counted, { headers: { "Content-Type": "audio/ogg" } }));   // fließt direkt in den Speicher
+    for (const extra of [`/api/tags/${x.ruid}/chapters`, x.image]) {
+      if (!extra) continue;
+      const e = await fetch(extra).catch(() => null);
+      if (e && e.ok) await c.put(extra, e);
+    }
+    ["/api/tonies", "/api/tags", `/api/tonies/${x.id}`, "/api/kids", "/api/settings"].forEach((u) => fetch(u).catch(() => {}));   // letzter Stand für ohne Netz
+    const ix = offIndex();
+    ix[x.ruid] = { tid: x.id, name: x.name, hex: x.hex, image: x.image, size: got, ver: x.ver, at: Date.now() };
+    offStore(ix);
+    toast(t("offDone"));
+    return true;
+  } catch (e) {
+    console.error(e);
+    toast(e && e.name === "QuotaExceededError" ? t("offNoSpace") : t("offFail"), { err: true });
+    return false;
+  } finally { delete offBusy[x.ruid]; }
+}
+async function offRemove(ruid) {
+  const c = await caches.open("tm-offline");
+  await Promise.all([c.delete(`/api/tags/${ruid}/play`), c.delete(`/api/tags/${ruid}/chapters`)]);
+  const ix = offIndex(); delete ix[ruid]; offStore(ix);
+}
+function offlineCard(x) {
+  if (x.mode !== "playlist" || !x.playable || x.draft) return "";
+  const card = h("div", { class: "card off-card" });
+  const draw = () => {
+    const saved = offIndex()[x.ruid];
+    if (offBusy[x.ruid] != null) {
+      card.replaceChildren(h("div", { class: "off-row" }, h("span", { class: "spin" }),
+        h("div", { class: "grow" }, t("offSaving", { p: Math.round(offBusy[x.ruid] * 100) }),
+          h("div", { class: "off-bar" }, h("i", { style: { width: `${Math.round(offBusy[x.ruid] * 100)}%` } })))));
+      return;
+    }
+    if (!offOk()) { card.replaceChildren(h("div", { class: "off-row muted small" }, icon("smartphone"), h("div", { class: "grow" }, t("offHttps")))); return; }
+    if (!saved) { card.replaceChildren(btn("download", t("offSave"), go, "btn block")); return; }
+    const old = saved.ver !== x.ver;
+    card.replaceChildren(h("div", { class: "off-row" }, icon("smartphone-check"),
+      h("div", { class: "grow" }, h("div", {}, t("offSaved")), h("div", { class: "muted small" }, old ? t("offOld") : fmtBytes(saved.size))),
+      old ? h("button", { class: "btn small-btn", onclick: go }, icon("refresh-cw"), t("offUpdate")) : "",
+      iconBtn("trash-2", t("offRemove"), async () => { await offRemove(x.ruid); toast(t("offRemove")); draw(); })),
+      offReadyLine());
+  };
+  const go = async () => { const p = offSave(x, draw); draw(); await p; draw(); };
+  draw();
+  return card;
+}
+async function viewOffline() {
+  setHeader(t("offTitle"), "#einstellungen");
+  const ix = offIndex();
+  const list = Object.entries(ix).sort((a, b) => natCmp(a[1].name, b[1].name));
+  let used = 0;
+  try { used = (await navigator.storage.estimate()).usage || 0; } catch (e) { /* egal */ }
+  show("einstellungen", h("div", { class: "card" }, offReadyLine(), h("p", { class: "muted small" }, t("offHow"))),
+    list.length ? h("ul", { class: "list card compact-card" }, ...list.map(([ruid, o]) => h("li", { class: "row clickable",
+    onclick: () => (location.hash = `#tonie/${o.tid}`) },
+    h("div", { class: "thumb round", style: { background: `${o.hex || "var(--line)"} ${o.image ? `url("${o.image}") center/cover` : ""}` } }),
+    h("div", { class: "main" }, h("div", { class: "t" }, o.name), h("div", { class: "s" }, dot(fmtBytes(o.size), new Date(o.at).toLocaleDateString()))),
+    iconBtn("trash-2", t("offRemove"), async () => { await offRemove(ruid); viewOffline(); })))) : h("p", { class: "empty" }, t("offEmpty")),
+    used ? h("p", { class: "muted small center" }, `${t("storage")}: ${fmtBytes(used)}`) : "");
 }
 
 /* ---------- Router ---------- */
@@ -322,6 +578,7 @@ function navRow(ic, label, value, href, onclick) {
 function tagRow(x, archived, reload) {
   return h("li", { class: "row" }, thumb(x.picture, "circle"),
     h("div", { class: "main" }, h("div", { class: "t" }, x.title || "…" + x.uid.slice(-4)), h("div", { class: "s" }, t(x.kind))),
+    x.playable && !archived ? h("button", { class: "row-btn", "aria-label": t("chTitle"), onclick: () => openChapters(x.ruid, x.title, x.picture) }, icon("list-music")) : "",
     x.playable && !archived ? h("button", { class: "row-btn", "aria-label": t("playTonie"), onclick: () => playTag(x.ruid, x.title) }, icon("play")) : "",
     archived
       ? h("button", { class: "btn small-btn", onclick: async () => { await api(`/api/tags/${x.uid}/archive`, { method: "DELETE" }); reload(); } }, icon("archive-restore"), t("unarchive"))
@@ -457,6 +714,14 @@ function renderStatus() {
   } else if (x.status === "error") { cls = "err"; ic = icon("triangle-alert"); text = x.status_msg; }
   else if (x.status === "empty") { cls = "warn"; ic = icon("circle"); text = t("stEmpty"); }
 
+  // Alles gut: eine schmale Zeile („Aktuell · auf der Box“), nur Probleme bekommen mehr Platz
+  if (cls === "ok") {
+    const bs = x.box_state;
+    el.className = "status slim ok" + (bs === "old" || bs === "pending" ? " box-warn" : "");
+    el.replaceChildren(icon(bs === "old" || bs === "pending" ? "box" : "circle-check", "sm"),
+      h("span", { class: "grow" }, bs ? dot(text, t("boxShort_" + bs)) : x.hint ? dot(text, t("hint")) : text));
+    return;
+  }
   el.className = "status " + cls;
   const boxLine = x.box_state && !BUSY.includes(x.status) && x.status !== "error"
     ? h("div", { class: "box-state " + x.box_state }, icon(x.box_state === "current" ? "check" : "box", "sm"), " ", t("box_" + x.box_state))
@@ -489,7 +754,7 @@ function renderTonie() {
       onclick: () => openImagePicker({ covers: x.covers, onPick: (id) => patchTonie({ image_id: id }) }),
       "aria-label": t("image") }, h("span", { class: "edit-dot" }, icon("pencil", "sm"))),
     x.playable ? h("button", { class: "play-dot", "aria-label": t("playTonie"), onclick: () =>
-      x.mode === "radio" ? playToggle("st" + x.id, x.station.url, x.station.name) : playTag(x.ruid, x.name) }, icon("play")) : "",
+      x.mode === "radio" ? playToggle("st" + x.id, x.station.url, x.station.name, [], x.image) : playTag(x.ruid, x.name, x.image) }, icon("play")) : "",
     name, colorPicker(x.color, (c) => patchTonie({ color: c })));
 
   const seg = h("div", { class: "seg" },
@@ -503,6 +768,7 @@ function renderTonie() {
   const others = () => S.tonies.filter((o) => o.id !== x.id);
   const act = (ic, label, onclick, extra = {}) => h("button", { class: "act" + (extra.danger ? " danger" : ""), onclick, disabled: extra.disabled }, icon(ic), label);
   const more = () => openSheet(x.name, h("ul", { class: "list nav-list" },
+    x.mode === "playlist" && x.playable && x.count > 1 ? navRow("list-music", t("chTitle"), "", null, () => { closeSheet(); openChapters(x.ruid, x.name, x.image); }) : "",
     x.mode === "playlist" && x.count > 1 ? navRow("shuffle", t("shuffle"), "", null, () => { closeSheet(); shuffle(); }) : "",
     navRow("arrow-left-right", t("swap"), "", null, () => { closeSheet(); pickTonie(t("swapWith"), others(), swap); }),
     navRow("copy", t("copy"), "", null, () => { closeSheet(); pickTonie(t("copyTo"), others(), copyTo); })));
@@ -516,7 +782,7 @@ function renderTonie() {
     act("trash-2", t("del"), deleteTonie, { danger: true }),
     act("ellipsis-vertical", t("more"), more));
 
-  show("tonie", hero, h("div", { id: "tonie-status" }), content, sleepCard, actions,
+  show("tonie", hero, h("div", { id: "tonie-status" }), content, sleepCard, offlineCard(x), actions,
     h("p", { class: "muted small center" }, dot(x.last_seen ? `${t("lastPlaced")} ${relTime(x.last_seen)}` : "", `${S.term} · ${x.uid}`)));
   renderStatus();
 }
@@ -549,7 +815,7 @@ function playlistEditor() {
       thumb(m.cover, kindIcon(m.kind)),
       h("div", { class: "main" }, h("div", { class: "t" }, m.title),
         h("div", { class: "s" }, dot(m.chapters > 1 ? `${m.chapters} ${t("chapters")}` : "", m.album && m.album !== m.title ? m.album : m.artist, fmt(m.net_duration)))),
-      playBtn("m" + m.id, m.audio, m.title || m.name),
+      playBtn("m" + m.id, m.audio, m.title || m.name, m.cover || ""),
       iconBtn("x", t("del"), () => savePlaylist(x.tracks.filter((y) => y !== m).map((y) => y.id), m.title, x.tracks.map((y) => y.id)))));
   }
   if (window.Sortable) Sortable.create(list, { handle: ".handle", animation: 150,
@@ -585,11 +851,35 @@ function groupMedia(list) {
   }
   return groups;
 }
-const matches = (m, q, kind, unused) => (!kind || m.kind === kind) && (!unused || !m.used) &&
+const matches = (m, q, kind, unused, cat) => (!kind || m.kind === kind) && (!unused || !m.used) &&
+  (!cat || (cat === "none" ? !(m.cats || []).length : (m.cats || []).includes(cat))) &&
   (!q || (m.title + " " + m.artist + " " + m.album).toLowerCase().includes(q));
 
+/* ---------- Kategorien (Schlaflieder, Weihnachten …) ---------- */
+const catById = (id) => (S.cats || []).find((c) => c.id === id);
+function catPills(ids) {
+  const list = (ids || []).map(catById).filter(Boolean);
+  return list.length ? h("span", { class: "cat-pills" }, ...list.map((c) => h("span", { class: "cat-pill", style: { "--c": c.hex } }, c.name))) : "";
+}
+/* Filter-Chips: antippen = nur diese Kategorie, nochmal = alle. Leere Kategorien werden ausgeblendet. */
+function catChips(get, set, media) {
+  const chips = h("div", { class: "chips filter cat-chips" });
+  const count = (id) => media.filter((m) => (id === "none" ? !(m.cats || []).length : (m.cats || []).includes(id))).length;
+  const chip = (id, label, hex) => h("button", { class: "chip cat-chip" + (get() === id ? " on" : ""), style: hex ? { "--c": hex } : {},
+    onclick: () => { set(get() === id ? null : id); draw(); } }, hex ? h("i") : "", label, h("span", { class: "n" }, String(count(id))));
+  const draw = () => chips.replaceChildren(
+    ...(S.cats || []).filter((c) => count(c.id) || get() === c.id).map((c) => chip(c.id, c.name, c.hex)),
+    count("none") && (S.cats || []).length ? chip("none", t("noCategory")) : "",
+    h("a", { class: "chip ghost", href: "#einstellungen/kategorien", "aria-label": t("categories") }, icon("pencil", "sm")));
+  draw();
+  chips.redraw = draw;
+  return chips;
+}
+
 async function openAddTracks() {
-  const { media, kinds } = await api("/api/media");
+  const { media, kinds, categories: cats } = await api("/api/media");
+  S.cats = cats || [];
+  let cat = S.cur.theme && catById(S.cur.theme) && media.some((m) => (m.cats || []).includes(S.cur.theme)) ? S.cur.theme : null;
   const inList = new Set(S.cur.tracks.map((m) => m.id));
   const chosen = [];
   let filter = "", q = "";
@@ -604,16 +894,22 @@ async function openAddTracks() {
   const row = (m, indent) => h("li", { class: "row clickable" + (indent ? " indent" : ""), onclick: () => toggle([m.id], !chosen.includes(m.id)) },
     h("input", { type: "checkbox", checked: chosen.includes(m.id) }), thumb(m.cover, kindIcon(m.kind)),
     h("div", { class: "main" }, h("div", { class: "t" }, m.title), h("div", { class: "s" },
-      dot(m.chapters > 1 ? `${m.chapters} ${t("chapters")}` : "", indent ? "" : m.artist, fmt(m.net_duration)))),
-    inList.has(m.id) ? icon("check", "muted") : "", playBtn("a" + m.id, m.audio, m.title || m.name));
+      dot(m.chapters > 1 ? `${m.chapters} ${t("chapters")}` : "", indent ? "" : m.artist, fmt(m.net_duration))), catPills(m.cats)),
+    inList.has(m.id) ? icon("check", "muted") : "", countBadge(m.tonies), playBtn("a" + m.id, m.audio, m.title || m.name));
   function draw() {
     const items = [];
-    for (const g of groupMedia(media.filter((m) => matches(m, q, filter, false)))) {
+    const visible = media.filter((m) => matches(m, q, filter, S.pickUnused, cat));
+    const fresh = visible.map((m) => m.id).filter((id) => !inList.has(id));
+    const allOn = fresh.length && fresh.every((id) => chosen.includes(id));
+    if (cat && fresh.length) items.push(h("li", { class: "row clickable select-all", onclick: () => toggle(fresh, !allOn) },
+      h("input", { type: "checkbox", checked: allOn }), icon("list-checks"), h("div", { class: "main t" }, t("selectAll", { n: fresh.length }))));
+    for (const g of groupMedia(visible)) {
       if (g.single) { items.push(row(g.single)); continue; }
       const ids = g.parts.map((p) => p.id), all = ids.every((id) => chosen.includes(id));
       items.push(h("li", { class: "row clickable", onclick: () => toggle(ids, !all) },
         h("input", { type: "checkbox", checked: all }), thumb(g.cover, kindIcon(g.kind)),
         h("div", { class: "main" }, h("div", { class: "t" }, g.album), h("div", { class: "s" }, dot(`${g.parts.length} ${t("parts")}`, fmt(g.duration)))),
+        countBadge([...new Map(g.parts.flatMap((p) => p.tonies).map((x) => [x.id, x])).values()]),
         iconBtn(open.has(g.album) ? "chevron-down" : "chevron-right", "", () => { open.has(g.album) ? open.delete(g.album) : open.add(g.album); draw(); })));
       if (open.has(g.album)) g.parts.forEach((p) => items.push(row(p, true)));
     }
@@ -621,9 +917,15 @@ async function openAddTracks() {
     if (!items.length) list.append(h("p", { class: "empty" }, media.length ? t("nothing") : t("emptyLib")));
   }
   const chips = kindChips(() => filter, (k) => { filter = k; draw(); });
-  const search = searchRow("", (v) => { q = v.toLowerCase(); draw(); });
+  const cchips = S.cats.length ? catChips(() => cat, (c) => {
+    cat = c;
+    if (c !== "none" && c !== S.cur.theme) { S.cur.theme = c; api(`/api/tonies/${S.cur.id}`, { method: "PATCH", json: { theme: c }, quiet: true }).catch(() => {}); }
+    draw();
+  }, media) : "";
+  const search = searchRow("", (v) => { q = v.toLowerCase(); draw(); }, S.pickUnused, (u) => { S.pickUnused = u; draw(); },
+    catToggle(cchips, !!cat, () => { cat = null; cchips.redraw(); draw(); }));
   draw();
-  openSheet(t("addTracks"), search, chips, list, addBtn);
+  openSheet(t("addTracks"), search, chips, cchips, list, addBtn);
 }
 
 /* Art-Filter: antippen = nur diese Art, nochmal antippen = alle */
@@ -636,13 +938,29 @@ function kindChips(get, set) {
   return chips;
 }
 
-/* Suchfeld mit Schalter „Ungenutzt“ in einer Zeile */
-function searchRow(value, onInput, unused, onUnused) {
+/* Anzahl der Tonies, auf denen ein Titel liegt (nur Anzeige, z. B. in der Auswahl) */
+function countBadge(list) {
+  return list && list.length ? h("span", { class: "used", title: t("onTonies") }, String(list.length)) : "";
+}
+/* Schalter für die Kategorie-Chips: aus = Chips ausgeblendet und Kategorie-Filter aufgehoben */
+function catToggle(chips, startOpen, onOff) {
+  if (!chips) return "";
+  chips.hidden = !startOpen;
+  return h("button", { class: "chip icon-chip" + (startOpen ? " on" : ""), "aria-label": t("categories"), title: t("categories"),
+    onclick: (e) => {
+      chips.hidden = !chips.hidden;
+      e.currentTarget.classList.toggle("on", !chips.hidden);
+      if (chips.hidden) onOff();
+    } }, icon("tags", "sm"));
+}
+
+/* Suchfeld mit Schaltern „Ungenutzt“ (und optional Kategorien) in einer Zeile */
+function searchRow(value, onInput, unused, onUnused, extra = "") {
   const inp = h("input", { type: "search", class: "compact-input", placeholder: t("search"), value, oninput: (e) => onInput(e.target.value) });
   const tog = onUnused ? h("button", { class: "chip unused-toggle" + (unused ? " on" : ""), onclick: (e) => {
     unused = !unused; e.currentTarget.classList.toggle("on", unused); onUnused(unused);
   } }, t("unused")) : "";
-  return h("div", { class: "search-row" }, inp, tog);
+  return h("div", { class: "search-row" }, inp, tog, extra);
 }
 
 function radioChooser() {
@@ -744,7 +1062,8 @@ async function viewLibrary(params) {
   const [data, imp, src] = await Promise.all([api("/api/media"), api("/api/import/jobs").catch(() => ({ jobs: [], enabled: false })),
     api("/api/sources/available", { quiet: true }).catch(() => ({ available: false }))]);
   if (nav !== NAV) return;
-  S.media = data.media; S.kinds = data.kinds;
+  S.media = data.media; S.kinds = data.kinds; S.cats = data.categories || [];
+  if (S.libCat && S.libCat !== "none" && !catById(S.libCat)) S.libCat = null;
   if (params && params.get("geteilt") !== null) {
     toast(t("shared", { n: params.get("geteilt") }) + (+params.get("fehler") ? " · " + t("errN", { n: params.get("fehler") }) : ""), { err: +params.get("fehler") > 0 });
     history.replaceState(null, "", "#bibliothek");
@@ -777,20 +1096,60 @@ async function viewLibrary(params) {
   const list = h("ul", { class: "list" });
   const draw = () => {
     const q = S.libSearch.toLowerCase();
-    const groups = groupMedia(S.media.filter((m) => matches(m, q, S.libFilter, S.libUnused)));
+    const groups = groupMedia(S.media.filter((m) => matches(m, q, S.libFilter, S.libUnused, S.libCat)));
     list.replaceChildren(...groups.map((g) => g.single ? mediaRow(g.single) : groupRow(g)));
     if (!groups.length) list.append(h("p", { class: "empty" }, S.media.length ? t("nothing") : t("emptyLib")));
   };
   const chips = kindChips(() => S.libFilter, (k) => { S.libFilter = k; draw(); });
-  const search = searchRow(S.libSearch, (v) => { S.libSearch = v; draw(); }, S.libUnused, (u) => { S.libUnused = u; draw(); });
+  const cchips = S.cats.length ? catChips(() => S.libCat, (c) => { S.libCat = c; draw(); }, S.media) : "";
+  const search = searchRow(S.libSearch, (v) => { S.libSearch = v; draw(); }, S.libUnused, (u) => { S.libUnused = u; draw(); },
+    catToggle(cchips, !!S.libCat, () => { S.libCat = null; cchips.redraw(); draw(); }));
   draw();
-  show("bibliothek", upload, newArea, h("div", { class: "card compact-card" }, search, chips, list));
+  const dupRow = data.duplicates ? h("ul", { class: "list card nav-list" },
+    navRow("copy", t("dupTitle"), String(data.duplicates), null, openDuplicates)) : "";
+  show("bibliothek", upload, newArea, dupRow, h("div", { class: "card compact-card" }, search, chips, cchips, list));
   const active = (imp.jobs || []).some((j) => ["queued", "running"].includes(j.status));
   if (active) S.poll = setInterval(async () => {
     const j = await api("/api/import/jobs", { quiet: true }).catch(() => null);
     if (!j || nav !== NAV) return;
     if (JSON.stringify(j.jobs) !== JSON.stringify(imp.jobs)) viewLibrary();
   }, 3000);
+}
+
+/* Doppelte Lieder: eines behalten, die anderen in allen Tonies dadurch ersetzen */
+async function openDuplicates() {
+  const body = h("div", {}, h("p", { class: "center" }, h("span", { class: "spin" })));
+  openSheet(t("dupTitle"), h("p", { class: "muted small" }, t("dupText")), body);
+  S.sheetClose = () => viewLibrary();
+  const draw = async () => {
+    const { groups } = await api("/api/media/duplicates");
+    if (!groups.length) { body.replaceChildren(h("p", { class: "empty" }, t("dupNone"))); return; }
+    body.replaceChildren(...groups.map((g) => {
+      const best = [...g].sort((a, b) => b.tonies.length - a.tonies.length || (b.cover ? 1 : 0) - (a.cover ? 1 : 0) || a.id - b.id)[0];
+      let keep = best.id;
+      const rows = h("ul", { class: "list dup-list" });
+      const drawRows = () => rows.replaceChildren(...g.map((m) => h("li", { class: "row clickable" + (m.id === keep ? " keep" : ""),
+        onclick: () => { keep = m.id; drawRows(); } },
+        h("span", { class: "radio" + (m.id === keep ? " on" : "") }),
+        thumb(m.cover, kindIcon(m.kind)),
+        h("div", { class: "main" }, h("div", { class: "t" }, m.title),
+          h("div", { class: "s" }, dot(m.artist, fmt(m.net_duration), m.origin === "youtube" ? "YouTube" : "",
+            m.tonies.length ? m.tonies.map((x) => x.name).join(", ") : t("unused")))),
+        playBtn("d" + m.id, m.audio, m.title, m.cover || ""))));
+      drawRows();
+      return h("div", { class: "card dup-group" }, rows,
+        h("div", { class: "btns" },
+          btn("x", t("dupIgnore"), async () => {
+            await api("/api/media/duplicates/ignore", { method: "POST", json: { ids: g.map((m) => m.id) } }); draw();
+          }),
+          btn("merge", t("dupMerge"), async () => {
+            const r = await api("/api/media/merge", { method: "POST", json: { keep, remove: g.map((m) => m.id).filter((i) => i !== keep) } });
+            toast(t("dupMerged") + (r.tonies ? ` · ${r.tonies} ${S.termPlural}` : ""));
+            draw();
+          }, "btn primary")));
+    }));
+  };
+  draw();
 }
 
 const JOB_LABEL = { queued: "jobQueued", running: "jobRunning", confirm: "jobConfirm", error: "jobError", done: "jobDone" };
@@ -820,7 +1179,7 @@ function renderNewArea(jobs, fresh) {
       thumb(m.cover, kindIcon(m.kind)),
       h("div", { class: "main" }, h("div", { class: "t" }, m.title),
         h("div", { class: "s" }, dot(m.artist, m.net_duration < m.duration - 1 ? `${fmt(m.net_duration)} / ${fmt(m.duration)}` : fmt(m.duration),
-          m.version === "song" ? t("songVersion") : m.version === "video" ? t("videoVersion") : ""))),
+          m.version === "song" ? t("songVersion") : m.version === "video" ? t("videoVersion") : "")), catPills(m.cats)),
       iconBtn("scissors", t("trim"), () => openTrimmer(m)),
       iconBtn("plus", t("toTonie"), () => putOnTonie(m)),
       iconBtn("check", t("dismiss"), async () => { await api(`/api/media/${m.id}`, { method: "PATCH", json: { is_new: false } }); viewLibrary(); })));
@@ -912,7 +1271,7 @@ function mediaRow(m, inGroup) {
     thumb(m.cover, kindIcon(m.kind)),
     h("div", { class: "main" }, h("div", { class: "t" }, m.title),
       h("div", { class: "s" }, dot(m.chapters > 1 ? `${m.chapters} ${t("chapters")}` : "", inGroup ? "" : m.artist, fmt(m.net_duration),
-        m.cuts.length ? t("net") : ""))),
+        m.cuts.length ? t("net") : "")), catPills(m.cats)),
     usedBadge(m.tonies),
     playBtn("l" + m.id, m.audio, m.title || m.name),
     iconBtn("trash-2", t("del"), () => deleteMedia([m], m.title)));
@@ -998,32 +1357,45 @@ function editMedia(m) {
     h("button", { class: kind === "geschichte" ? "on" : "", onclick: () => { kind = "geschichte"; drawSeg(); } }, icon("book-open"), t("asStory")));
   drawSeg();
   const yt = m.origin === "youtube";
-  const tools = h("div", { class: "btns" },
-    btn("scissors", t("trim"), () => openTrimmer(m)),
-    btn("plus", t("toTonie"), () => putOnTonie(m)),
-    yt && m.source_chapters > 1 && !m.clip ? btn("split", t("splitShort"), async () => {
+  const catSel = new Set(m.cats || []);
+  let catDirty = false;
+  const catBox = h("div", { class: "chips cat-edit" });
+  const drawCats = () => catBox.replaceChildren(...(S.cats || []).map((c) => h("button", { class: "chip cat-chip" + (catSel.has(c.id) ? " on" : ""),
+    style: { "--c": c.hex }, onclick: () => { catSel.has(c.id) ? catSel.delete(c.id) : catSel.add(c.id); catDirty = true; drawCats(); } }, h("i"), c.name)));
+  if (S.cats) drawCats(); else api("/api/categories", { quiet: true }).then((r) => { S.cats = r.categories; drawCats(); }).catch(() => {});
+  const catField = h("div", { class: "field" }, h("div", { class: "lbl" }, icon("tag", "sm"), t("categories"),
+    m.cat_manual ? h("button", { class: "linkish", onclick: async () => {
+      await api(`/api/media/${m.id}`, { method: "PATCH", json: { cats: null } }); closeSheet(); toast(t("catBackAuto")); viewLibrary();
+    } }, t("catAutoAgain")) : h("span", { class: "muted small hint-after" },
+      m.cat_src === "rule" ? t("srcRule") : m.cat_src === "ai" ? t("srcAi") : t("catSuggested"))), catBox);
+  const tools = h("div", { class: "actions tools" },
+    tool("scissors", t("trim"), () => openTrimmer(m)),
+    tool("plus", t("toTonieShort"), () => putOnTonie(m)),
+    yt && m.source_chapters > 1 && !m.clip ? tool("split", t("splitShort"), async () => {
       const r = await api(`/api/media/${m.id}/split`, { method: "POST" }); closeSheet(); toast(`+${r.created}`); viewLibrary();
     }) : "",
-    yt && m.source_chapters > 1 && !m.clip && m.chapters < 2 ? btn("list-ordered", t("useChapters", { n: m.source_chapters }), async () => {
+    yt && m.source_chapters > 1 && !m.clip && m.chapters < 2 ? tool("list-ordered", t("useChapters", { n: m.source_chapters }), async () => {
       await api(`/api/media/${m.id}/use-chapters`, { method: "POST" }); closeSheet(); toast(t("saved")); viewLibrary();
     }) : "",
-    yt && m.alt_video_id ? btn("refresh-cw", t("switchTo", { x: m.version === "song" ? t("videoVersion") : t("songVersion") }), async () => {
+    yt && m.alt_video_id ? tool("refresh-cw", m.version === "song" ? t("videoVersion") : t("songVersion"), async () => {
       await api(`/api/media/${m.id}/version`, { method: "POST" }); closeSheet(); toast(t("jobQueued")); viewLibrary();
     }) : "",
-    yt ? btn("rotate-ccw", t("refetchSb"), async () => {
+    yt ? tool("rotate-ccw", "SponsorBlock", async () => {
       const r = await api(`/api/media/${m.id}/sponsorblock`, { method: "POST" }); toast(`SponsorBlock: ${r.segments}`); closeSheet(); viewLibrary();
     }) : "",
-    yt && m.source_url ? h("a", { class: "btn", href: m.source_url, target: "_blank", rel: "noopener" }, icon("external-link"), t("openSource")) : "");
+    yt && m.source_url ? tool("external-link", "YouTube", null, { href: m.source_url }) : "");
   openSheet(m.title,
-    h("div", { class: "row" }, coverBtn, h("div", { class: "main muted small" },
+    h("div", { class: "row media-head" }, coverBtn, h("div", { class: "main muted small" },
       dot(m.net_duration < m.duration - 1 ? `${fmt(m.net_duration)} (${t("orig")} ${fmt(m.duration)})` : fmt(m.duration),
         m.chapters > 1 ? `${m.chapters} ${t("chapters")}` : "", m.version === "song" ? t("songVersion") : m.version === "video" ? t("videoVersion") : ""))),
     m.tonies.length ? h("div", { class: "lbl" }, t("onTonies")) : "", m.tonies.length ? tonieChips(m.tonies) : "",
     tools,
     h("label", { class: "field" }, t("title"), title), h("label", { class: "field" }, t("artist"), artist),
-    h("label", { class: "field" }, t("album"), album), seg,
+    h("label", { class: "field" }, t("album"), album), seg, catField,
     btn("check", t("save"), async () => {
-      await api(`/api/media/${m.id}`, { method: "PATCH", json: { title: title.value, artist: artist.value, album: album.value, kind } });
+      const body = { title: title.value, artist: artist.value, album: album.value, kind };
+      if (catDirty) body.cats = [...catSel];
+      await api(`/api/media/${m.id}`, { method: "PATCH", json: body });
       closeSheet(); viewLibrary();
     }, "btn primary block"),
     btn("trash-2", t("del"), () => deleteMedia([m], m.title), "btn danger block"));
@@ -1040,24 +1412,32 @@ async function openTrimmer(m) {
   const media = full || m;
   const wave = h("div", { class: "wave" }, h("p", { class: "center small muted" }, h("span", { class: "spin" })));
   const timeEl = h("span", { class: "small muted" }, "0:00");
-  const playB = h("button", { class: "btn primary" }, icon("play"));
+  const playB = h("button", { class: "btn primary trim-play", "aria-label": "Play" }, icon("play"));
   const legend = h("div", { class: "legend small" },
     h("span", {}, h("i", { style: { background: CUT_COLORS.sb } }), "SponsorBlock"),
     h("span", {}, h("i", { style: { background: CUT_COLORS.silence } }), "Stille"),
     h("span", {}, h("i", { style: { background: CUT_COLORS.manual } }), "manuell"));
-  openSheet(t("trim") + ": " + m.title, wave, h("div", { class: "trim-bar" }, playB, timeEl), legend,
-    h("div", { class: "btns" },
-      btn("scissors", t("cutStart"), () => addCut(0, ws.getCurrentTime())),
-      btn("scissors", t("cutEnd"), () => addCut(ws.getCurrentTime(), ws.getDuration()))),
-    h("div", { class: "btns" },
-      btn("plus", t("cutAdd"), () => { const c = ws.getCurrentTime(); addCut(c, Math.min(ws.getDuration(), c + 5)); }),
-      btn("trash-2", t("cutDel"), () => { if (selected) { selected.remove(); selected = null; } })),
+  let zoom = 0;
+  const setZoom = (dir) => { zoom = Math.max(0, Math.min(6, zoom + dir)); try { ws.zoom(zoom ? 10 * 2 ** zoom : 0); } catch (e) { /* noch nicht geladen */ } };
+  const skip = (d) => ws.setTime(Math.max(0, Math.min(ws.getDuration(), ws.getCurrentTime() + d)));
+  const delTool = tool("trash-2", t("cutDel"), () => { if (selected) { selected.remove(); selected = null; delTool.disabled = true; } }, { disabled: true, cls: "danger" });
+  openSheet(t("trim") + ": " + m.title, wave,
+    h("div", { class: "trim-bar" },
+      iconBtn("rotate-ccw", t("cutBack"), () => skip(-5)), playB, iconBtn("rotate-cw", t("cutFwd"), () => skip(5)),
+      h("span", { class: "grow small muted trim-time" }, timeEl),
+      iconBtn("zoom-out", t("zoomOut"), () => setZoom(-1)), iconBtn("zoom-in", t("zoomIn"), () => setZoom(1))),
+    legend,
+    h("div", { class: "actions tools four" },
+      tool("scissors", t("cutStart"), () => addCut(0, ws.getCurrentTime())),
+      tool("scissors", t("cutEnd"), () => addCut(ws.getCurrentTime(), ws.getDuration())),
+      tool("plus", t("cutAdd"), () => { const c = ws.getCurrentTime(); addCut(c, Math.min(ws.getDuration(), c + 5)); }),
+      delTool),
     h("p", { class: "muted small" }, t("cutHint")),
-    h("div", { class: "btns" },
+    h("div", { class: "btns trim-save" },
       btn("rotate-ccw", t("reset"), async () => { await api(`/api/media/${m.id}/cuts/reset`, { method: "POST" }); closeSheet(); toast(t("reset")); openTrimmer(m); }),
       btn("check", t("save"), save, "btn primary")));
 
-  const ws = WaveSurfer.create({ container: wave, height: 110, normalize: true, waveColor: "#8aa4e8", progressColor: "#1e3a8a",
+  const ws = WaveSurfer.create({ container: wave, height: 120, autoScroll: true, autoCenter: true, normalize: true, waveColor: "#8aa4e8", progressColor: "#1e3a8a",
     cursorColor: "#e53935", url: m.original || m.audio, dragToSeek: true });
   const regions = ws.registerPlugin(WaveSurfer.Regions.create());
   const origins = new Map();
@@ -1079,6 +1459,7 @@ async function openTrimmer(m) {
     e.stopPropagation();
     regions.getRegions().forEach((x) => x.element && x.element.classList.remove("sel"));
     selected = r; r.element && r.element.classList.add("sel");
+    delTool.disabled = false;
   });
   ws.on("timeupdate", (time) => {
     timeEl.textContent = `${fmt(time)} / ${fmt(ws.getDuration())}`;
@@ -1272,22 +1653,74 @@ function segChoice(options, current, onPick) {
   return wrap;
 }
 
+async function viewUpdates() {
+  setHeader(t("updTitle"), "#einstellungen");
+  const [u, chk] = await Promise.all([api("/api/updates"), api("/api/update-check", { quiet: true }).catch(() => ({}))]);
+  const when = (r) => r ? `${relTime(r.time)} · ${t("upd_" + r.result) || r.result}${r.message && r.result === "failed" ? ": " + r.message : ""}` : t("updNever");
+  const line = (ic, name, ver, last, extra) => h("li", { class: "row nav-row" }, icon(ic),
+    h("div", { class: "main" }, h("div", { class: "t" }, name, " ", h("span", { class: "muted" }, ver || "–")),
+      h("div", { class: "s" }, t("updLast"), ": ", when(last)), extra || ""));
+  const auto = u.auto || {};
+  const cmd = (txt) => h("div", { class: "cmd" }, h("code", {}, txt),
+    iconBtn("copy", t("copy"), async () => { if (await copyText(txt)) toast(t("copied")); }));
+  show("einstellungen",
+    h("ul", { class: "list card nav-list" },
+      line("box", "Teddy Manager", u.version, u.teddy_manager,
+        chk.newer ? h("div", { class: "s" }, h("a", { href: chk.url, target: "_blank", rel: "noopener" }, t("updateAvail", { x: chk.latest }))) : ""),
+      line("hard-drive", "TeddyCloud", u.tc_version, u.teddycloud)),
+    h("div", { class: "card" },
+      h("p", {}, icon(auto.teddy_manager ? "circle-check" : "circle", "sm"), " ",
+        auto.teddy_manager ? t("updAutoOn", { d: auto.day || 1, h: auto.hour ?? 4 }) + (auto.teddycloud ? "" : " " + t("updOnlyTm")) : t("updAutoOff")),
+      h("p", { class: "muted small" }, u.source === "github" ? t("updFromGithub") : t("updLocal")),
+      h("p", { class: "muted small" }, t("updHow")),
+      u.source === "github" ? "" : h("div", {}, h("div", { class: "lbl" }, t("updStep1")), cmd("IMAGE=ghcr.io/anselmjo/teddy-manager:latest")),
+      h("div", { class: "lbl" }, u.source === "github" ? t("updStepOnly") : t("updStep2")),
+      cmd(auto.teddy_manager ? "scripts/autoupdate.sh off" : "scripts/autoupdate.sh on"),
+      h("p", { class: "muted small" }, t("updSafe"))));
+}
+
+async function viewTeddyCloud(st, untested) {
+  setHeader("TeddyCloud", "#einstellungen");
+  const c = st.tc || {};
+  const user = h("input", { type: "text", value: c.user || "", autocomplete: "off", placeholder: t("optional") });
+  const pass = h("input", { type: "password", autocomplete: "new-password", placeholder: c.user ? "•••••• " + t("saved") : "" });
+  const login = h("details", { class: "card fold", open: !!c.auth },
+    h("summary", {}, icon("key-round"), h("span", { class: "grow" }, t("tcLogin")),
+      h("span", { class: "muted small" }, c.user ? c.user : t("importOff")), icon("chevron-down", "muted fold-ic")),
+    h("p", { class: "muted small" }, t("tcLoginText")),
+    h("label", { class: "field" }, t("tcUser"), user), h("label", { class: "field" }, t("tcPass"), pass),
+    btn("check", t("save"), async () => {
+      await api("/api/teddycloud/login", { method: "POST", json: { user: user.value, ...(pass.value ? { password: pass.value } : {}) } });
+      toast(t("saved")); viewSettings("teddycloud");
+    }, "btn primary block"));
+  const status = h("div", { class: "card" },
+    h("p", {}, icon(st.teddycloud ? "circle-check" : "triangle-alert"), " ",
+      st.teddycloud ? `${t("connected")} · ${st.tc_version}` : c.auth ? t("tcAuthBanner") : t("offline")),
+    !st.teddycloud && c.error ? h("p", { class: "muted small" }, c.error) : "",
+    !st.teddycloud ? h("p", { class: "muted small" }, t("tcRetryText")) : "",
+    untested ? h("p", { class: "warn-text small" }, t("untested", { x: st.tc_version })) : "");
+  show("einstellungen", status,
+    h("ul", { class: "list card nav-list" },
+      navRow("refresh-cw", t("syncAll"), "", null, async () => { await api("/api/sync", { method: "POST" }); toast(t("syncing")); }),
+      navRow("download", t("tcTonies"), "", null, async () => {
+        toast(t("tcToniesRunning"));
+        await api("/api/teddycloud/tonies-update", { method: "POST" }); toast(t("tcToniesDone"));
+      }),
+      navRow("external-link", t("openTc"), "", null, () => window.open(`https://${location.hostname}:8443/`, "_blank", "noopener"))),
+    login);
+}
+
 async function viewSettings(sub) {
   if (sub === "boxen") return viewBoxes();
   if (sub === "verlauf") return viewHistory();
   if (sub === "import") return viewImportSettings();
+  if (sub === "kategorien") return viewCategories();
+  if (sub === "handy") return viewOffline();
+  if (sub === "updates") return viewUpdates();
   setHeader(sub ? t("settings") : t("settings"), sub ? "#einstellungen" : "#tonies");
   const st = await api("/api/settings");
-  const untested = st.tc_version && st.tc_version !== st.tc_tested;
-  if (sub === "teddycloud") {
-    setHeader("TeddyCloud", "#einstellungen");
-    return show("einstellungen", h("div", { class: "card" },
-      h("p", {}, icon(st.teddycloud ? "circle-check" : "triangle-alert"), " ", st.teddycloud ? `${t("connected")} · ${st.tc_version}` : t("offline")),
-      untested ? h("p", { class: "warn-text small" }, t("untested", { x: st.tc_version })) : ""),
-      h("ul", { class: "list card nav-list" },
-        navRow("refresh-cw", t("syncAll"), "", null, async () => { await api("/api/sync", { method: "POST" }); toast(t("syncing")); }),
-        navRow("external-link", t("openTc"), "", null, () => window.open(`https://${location.hostname}:8443/`, "_blank", "noopener"))));
-  }
+  const untested = st.tc_version && ![].concat(st.tc_tested).includes(st.tc_version);
+  if (sub === "teddycloud") return viewTeddyCloud(st, untested);
   if (sub === "pin") {
     setHeader(t("pin"), "#einstellungen");
     const pin = h("input", { type: "password", inputmode: "numeric", maxlength: 4, placeholder: "••••" });
@@ -1312,19 +1745,18 @@ async function viewSettings(sub) {
   });
   langSeg.classList.add("mini-seg");
   const upd = await api("/api/update-check", { quiet: true }).catch(() => ({}));
-  const kidsToggle = h("input", { type: "checkbox", id: "kidsToggle", checked: st.kids, onchange: async (e) => {
-    await api("/api/settings/kids", { method: "POST", json: { on: e.target.checked } }); S.kids = e.target.checked; updateKidsButton();
-    toast(S.kids ? t("kidsOn") : t("kidsOff"));
-  } });
   show("einstellungen", h("ul", { class: "list card nav-list" },
     h("li", { class: "row nav-row" }, icon("globe"), h("div", { class: "main t" }, t("language")), langSeg),
-    h("li", { class: "row nav-row" }, icon("smile"), h("label", { class: "main t", for: "kidsToggle" }, t("kidsMode")), kidsToggle),
+    navRow("tags", t("categories"), "", "#einstellungen/kategorien"),
+    navRow("smile", t("kidsOpen"), "", "#kinder"),
     st.boxlog.enabled ? navRow("clock", t("history"), st.boxlog.ok === false ? t("offline") : "", "#einstellungen/verlauf") : "",
     navRow("box", t("boxes"), "", "#einstellungen/boxen"),
     navRow("download", t("importTitle"), imp.enabled ? t("importOn") : t("importOff"), "#einstellungen/import"),
     navRow(st.teddycloud && !untested ? "circle-check" : "triangle-alert", "TeddyCloud", st.teddycloud ? st.tc_version : t("offline"), "#einstellungen/teddycloud"),
     navRow("lock", t("pin"), st.pin_set ? t("importOn") : t("importOff"), "#einstellungen/pin"),
+    navRow("refresh-cw", t("updTitle"), upd.newer ? t("updateAvail", { x: upd.latest }) : "", "#einstellungen/updates"),
     navRow("hard-drive", t("storage"), fmtBytes(st.usage), "#einstellungen/speicher"),
+    offOk() ? navRow("smartphone", t("offTitle"), String(Object.keys(offIndex()).length || ""), "#einstellungen/handy") : "",
     navRow("info", t("help"), "", "#hilfe")),
     h("p", { class: "muted small center" }, `Teddy Manager ${st.version}`,
       upd.newer ? h("a", { href: upd.url, target: "_blank", rel: "noopener", class: "upd" }, " · " + t("updateAvail", { x: upd.latest })) : ""));
@@ -1487,27 +1919,178 @@ function viewHelp() {
   ));
 }
 
-/* ---------- Kinderansicht ---------- */
-function updateKidsButton() {
-  let tab = $("#tab-kids");
-  if (S.kids && !tab) {
-    tab = h("a", { id: "tab-kids", href: "#kinder", "data-tab": "kinder" }, icon("smile", "ti"), h("span", { class: "tl" }, t("kidsTab")));
-    $("#tabs").append(tab);
-  } else if (!S.kids && tab) tab.remove();
+/* ---------- Kategorien verwalten ---------- */
+async function viewCategories() {
+  setHeader(t("categories"), "#einstellungen");
+  clearInterval(S.poll); S.poll = null;
+  const nav = NAV;
+  // Text für den KI-Chat gleich mitladen: Kopieren muss direkt im Tippen passieren (sonst blockiert der Browser)
+  const [d, prompt] = await Promise.all([api("/api/categories"), api(`/api/categories/prompt?lang=${LANG}`).catch(() => null)]);
+  if (nav !== NAV) return;
+  S.cats = d.categories;
+  const st = d.status, ai = d.ai;
+  const list = h("ul", { class: "list card nav-list" },
+    ...d.categories.map((c) => h("li", { class: "row clickable nav-row", onclick: () => editCategory(c) },
+      h("i", { class: "dot", style: { background: c.hex } }), h("div", { class: "main t" }, c.name),
+      h("span", { class: "muted small" }, String(c.count)), icon("chevron-right", "muted"))),
+    navRow("plus", t("newCategory"), "", null, () => editCategory(null)));
+  const intro = h("p", { class: "muted small pad-x" }, t("catFree"));
+  const wipe = d.categories.length ? h("button", { class: "btn ghost block small-btn", onclick: async () => {
+    if (!confirm(t("catWipeAsk"))) return;
+    await api("/api/categories", { method: "DELETE" }); toast(t("catWiped")); viewCategories();
+  } }, icon("trash-2", "sm"), t("catWipe")) : "";
+  const busy = st.running || st.pending > 0;
+  const auto = h("div", { class: "card" },
+    h("h3", { class: "first" }, t("catAutoTitle")),
+    h("p", { class: "muted small" }, t("catAutoText")),
+    h("p", { class: "muted small" }, t("catOrder")),
+    h("p", { class: "small" }, busy ? h("span", { class: "spin" }) : icon("check", "sm"), " ",
+      busy ? t("catRunning", { n: st.pending }) : t("catStatus", { n: st.total - st.none, total: st.total })),
+    st.error ? h("p", { class: "warn-text small" }, t("aiError"), ": ", st.error) : "",
+    btn("refresh-cw", t("catRerun"), async () => { await api("/api/categories/run", { method: "POST" }); toast(t("catRerunStarted")); viewCategories(); }));
+  const chat = chatCard(prompt);
+  const url = h("input", { type: "url", value: ai.url, placeholder: "http://mein-pc:11434", autocomplete: "off" });
+  const model = h("input", { type: "text", value: ai.model, placeholder: "llama3.2", autocomplete: "off" });
+  const key = h("input", { type: "password", placeholder: ai.key_set ? "•••••• " + t("saved") : t("optional"), autocomplete: "off" });
+  const result = h("div", {});
+  const save = () => api("/api/categories/ai", { method: "POST", json: { url: url.value, model: model.value, ...(key.value ? { key: key.value } : {}) } });
+  const aiCard = h("details", { class: "card fold", open: ai.enabled },
+    h("summary", {}, icon("sparkles"), h("span", { class: "grow" }, t("aiTitle")),
+      h("span", { class: "muted small" }, ai.enabled ? t("importOn") : t("importOff")), icon("chevron-down", "muted fold-ic")),
+    h("p", { class: "muted small" }, t("aiText")),
+    h("label", { class: "field" }, t("aiUrl"), url), h("label", { class: "field" }, t("aiModel"), model),
+    h("label", { class: "field" }, t("aiKey"), key),
+    h("div", { class: "btns" },
+      btn("check", t("save"), async () => { await save(); toast(t("saved")); viewCategories(); }, "btn primary"),
+      btn("play", t("aiTest"), async () => {
+        await save();
+        result.replaceChildren(h("p", { class: "small" }, h("span", { class: "spin" }), " ", t("aiTesting")));
+        try {
+          const r = await api("/api/categories/ai/test", { method: "POST", quiet: true });
+          result.replaceChildren(h("p", { class: "small" }, icon("check", "sm"), " ", t("aiOk", { s: r.seconds })),
+            h("ul", { class: "small plain" }, ...r.result.map((x) => h("li", {}, `${x.title} → ${x.cats.join(", ") || "–"}`))));
+        } catch (e) { result.replaceChildren(h("p", { class: "warn-text small" }, e.message)); }
+      })),
+    result,
+    ai.enabled ? btn("x", t("aiOff"), async () => {
+      await api("/api/categories/ai", { method: "POST", json: { url: "", model: "", key: "" } }); toast(t("saved")); viewCategories();
+    }, "btn block") : "");
+  show("einstellungen", intro, list, chat, auto, aiCard, wipe);
+  if (busy) S.poll = setInterval(async () => {
+    const x = await api("/api/categories", { quiet: true }).catch(() => null);
+    if (x && nav === NAV && !x.status.running && !x.status.pending) viewCategories();
+  }, 3000);
 }
+
+/* Kostenlose KI ohne Schlüssel: Liste kopieren → im Chat einfügen → Antwort zurück einfügen */
+function chatCard(p) {
+  if (!p) return "";
+  const card = h("div", { class: "card chat-card" }, h("h3", { class: "first" }, icon("message-square"), " ", t("chatTitle")));
+  if (!p.count) return (card.append(h("p", { class: "small" }, icon("check", "sm"), " ", t("chatNone"))), card);
+  const raw = h("textarea", { class: "chat-raw", rows: 3, readonly: true });
+  raw.value = p.text;
+  raw.addEventListener("focus", () => raw.select());
+  const rawWrap = h("div", { hidden: true }, h("p", { class: "warn-text small" }, t("chatCopyFail")), raw);
+  const answer = h("textarea", { rows: 4, placeholder: t("chatAnswerPh") });
+  const link = (name, href) => h("a", { class: "chip", href, target: "_blank", rel: "noopener" }, name, icon("external-link", "sm"));
+  const canPaste = navigator.clipboard && navigator.clipboard.readText && window.isSecureContext;
+  card.append(
+    h("p", { class: "muted small" }, t("chatText")),
+    h("p", { class: "small strong" }, t("chatOpen", { n: p.left })),
+    h("div", { class: "lbl" }, t("chatStep1")),
+    btn("copy", `${t("chatCopy")} (${p.count})`, async () => {
+      const ok = await copyText(p.text);
+      rawWrap.hidden = ok;
+      if (ok) toast(t("chatCopied", { n: p.count }), { ms: 5000 });
+    }, "btn primary block"),
+    rawWrap,
+    h("div", { class: "lbl" }, t("chatStep2")),
+    h("div", { class: "chips" }, link("ChatGPT", "https://chatgpt.com/"), link("Claude", "https://claude.ai/new"), link("Gemini", "https://gemini.google.com/app")),
+    h("div", { class: "lbl" }, t("chatStep3")),
+    answer,
+    h("div", { class: canPaste ? "btns" : "btns one" },
+      canPaste ? btn("clipboard-paste", t("chatPaste"), async () => { try { answer.value = await navigator.clipboard.readText(); } catch (e) { answer.focus(); } }) : "",
+      btn("check", t("chatApply"), async () => {
+        if (!answer.value.trim()) { answer.focus(); return; }
+        try {
+          const r = await api("/api/categories/answer", { method: "POST", json: { text: answer.value }, quiet: true });
+          toast(t("chatDone", { n: r.sorted }) + (r.created && r.created.length ? ". " + t("chatCreated", { names: r.created.join(", ") }) : "")
+            + (r.left ? ". " + t("chatLeft", { n: r.left }) : ""), { ms: 9000 });
+          viewCategories();
+        } catch (e) { toast(t("chatBad"), { err: true }); }
+      }, "btn primary")));
+  return card;
+}
+
+function editCategory(c) {
+  const name = h("input", { type: "text", value: c ? c.name : "", maxlength: 40 });
+  const words = h("textarea", { rows: 4, placeholder: t("catWordsHint") });
+  words.value = c ? c.words : "";
+  let color = c ? c.color : "hellblau";
+  openSheet(c ? c.name : t("newCategory"),
+    h("label", { class: "field" }, t("name"), name),
+    h("div", { class: "lbl" }, t("color")), colorPicker(color, (v) => (color = v)),
+    h("label", { class: "field" }, t("catWords"), words),
+    h("p", { class: "muted small" }, t("catWordsText")),
+    btn("check", t("save"), async () => {
+      const body = { name: name.value, color, words: words.value };
+      if (c) await api(`/api/categories/${c.id}`, { method: "PATCH", json: body });
+      else await api("/api/categories", { method: "POST", json: body });
+      closeSheet(); viewCategories();
+      toast(t("catSaved"), { undoLabel: t("catRerunShort"), ms: 8000,
+        undo: async () => { await api("/api/categories/run", { method: "POST" }); viewCategories(); } });
+    }, "btn primary block"),
+    c ? btn("trash-2", t("del"), async () => {
+      await api(`/api/categories/${c.id}`, { method: "DELETE" }); closeSheet(); toast(`${t("deleted")}: ${c.name}`); viewCategories();
+    }, "btn danger block") : "");
+  if (!c) name.focus();
+}
+
+/* ---------- Kinderansicht ---------- */
+/* Kinderansicht möglichst abgeschlossen: Vollbild, Zurück-Taste bleibt in der Ansicht */
+const inKids = () => document.body.classList.contains("kids");
+function kidsFullscreen() {
+  const d = document.documentElement;
+  if (document.fullscreenElement || document.webkitFullscreenElement) return;
+  try {
+    const r = d.requestFullscreen ? d.requestFullscreen({ navigationUI: "hide" }) : d.webkitRequestFullscreen && d.webkitRequestFullscreen();
+    if (r && r.catch) r.catch(() => {});
+  } catch (e) { /* iPhone kann kein Vollbild für Seiten – dort hilft „Geführter Zugriff“ */ }
+  try { screen.orientation && screen.orientation.lock && screen.orientation.lock("portrait").catch(() => {}); } catch (e) { /* egal */ }
+}
+function kidsExitFullscreen() {
+  try { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); } catch (e) { /* egal */ }
+}
+let kidsLeaving = false;   // gewollt beenden (Halten/PIN) – dann nicht festhalten
+window.addEventListener("popstate", () => { if (inKids() && !kidsLeaving) history.pushState({ kids: 1 }, "", "#kinder"); });
+document.addEventListener("pointerdown", () => inKids() && kidsFullscreen(), true);   // nach Wischgeste wieder Vollbild
+document.addEventListener("contextmenu", (e) => inKids() && e.preventDefault());
 
 async function viewKids() {
   setHeader("");
+  kidsLeaving = false;
+  kidsFullscreen();
+  if (!(history.state && history.state.kids)) history.pushState({ kids: 1 }, "", "#kinder");
+  try { if (!localStorage.getItem("tm_kids_tip")) { localStorage.setItem("tm_kids_tip", "1"); toast(t("kidsLockTip"), { ms: 9000 }); } } catch (e) { /* egal */ }
   const { tiles } = await api("/api/kids");
-  let hold;
-  const exit = h("button", { class: "kids-exit", "aria-label": t("exitKids") }, icon("lock"));
+  // Ausgang: 1,5 s gedrückt halten (Kinder kommen nicht versehentlich heraus), danach ggf. PIN
+  let hold, held = false;
+  const exit = h("button", { class: "kids-exit", "aria-label": t("exitKids") },
+    h("span", { class: "kids-exit-fill" }), icon("lock", "sm"), h("span", {}, t("holdToExit")));
   const leave = async () => {
+    held = true; player.pause(); kidsExitFullscreen();
     const st = await api("/api/settings", { quiet: true }).catch(() => ({}));
-    if (st.pin_set) { S.afterPin = "#tonies"; showPin(); } else location.hash = "#tonies";
+    if (st.pin_set) { S.afterPin = "#tonies"; showPin(); } else { kidsLeaving = true; location.hash = "#tonies"; }
   };
-  // ohne PIN: 1,5 s gedrückt halten, damit Kinder nicht versehentlich herauskommen
-  exit.addEventListener("pointerdown", () => { hold = setTimeout(leave, 1500); exit.classList.add("holding"); });
-  ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => exit.addEventListener(ev, () => { clearTimeout(hold); exit.classList.remove("holding"); }));
+  const stop = () => { clearTimeout(hold); exit.classList.remove("holding"); };
+  exit.addEventListener("pointerdown", (e) => {
+    held = false;
+    try { exit.setPointerCapture(e.pointerId); } catch (err) { /* nicht nötig, nur robuster */ }
+    exit.classList.add("holding"); hold = setTimeout(() => { stop(); leave(); }, 1500);
+  });
+  ["pointerup", "pointercancel"].forEach((ev) => exit.addEventListener(ev, stop));
+  exit.addEventListener("contextmenu", (e) => e.preventDefault());   // Langes Drücken öffnet sonst das Kontextmenü
+  exit.addEventListener("click", () => { if (!held) toast(t("holdHint")); });
   const stage = h("div", { class: "kids-player", hidden: true });
   const grid = h("div", { class: "kids-grid" }, ...tiles.map((x) => h("button", { class: "kids-tile", style: { background: x.hex },
     onclick: () => kidsPlay(x, stage) }, h("div", { class: "kids-pic", style: x.image ? { backgroundImage: `url("${x.image}")` } : {} }),
@@ -1516,8 +2099,8 @@ async function viewKids() {
 }
 
 async function kidsPlay(x, stage) {
-  if (x.radio) playToggle("st" + x.ruid, x.radio, x.name);
-  else await playTag(x.ruid, x.name);
+  if (x.radio) playToggle("st" + x.ruid, x.radio, x.name, [], x.image);
+  else await playTag(x.ruid, x.name, x.image);
   $("#mini")?.remove();
   const pp = h("button", { class: "kids-big", "aria-label": "Play" }, icon(player.paused ? "play" : "pause"));
   pp.addEventListener("click", () => (player.paused ? player.play() : player.pause()));
@@ -1580,15 +2163,15 @@ async function viewHistory() {
 /* ---------- Start ---------- */
 (async () => {
   try {
-    const st = await (await fetch("/api/settings")).json();
-    S.term = st.term; S.termPlural = st.term_plural; S.kids = !!st.kids;
+    // höchstens 2 s warten: unterwegs ohne Heimnetz soll die App sofort aus dem Speicher starten
+    const st = await Promise.race([fetch("/api/settings").then((r) => r.json()), new Promise((_, rej) => setTimeout(() => rej(new Error("langsam")), 2000))]);
+    S.term = st.term; S.termPlural = st.term_plural;
     let stored = null; try { stored = localStorage.getItem("tm_lang"); } catch (e) { /* egal */ }
     if (!stored && st.lang && I18N[st.lang]) LANG = st.lang;
   } catch (e) { /* offline */ }
   applyLangStatic();
-  updateKidsButton();
   route();
   pollPlaced();
   setInterval(pollPlaced, 4000);
-  if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch((e) => { S.swErr = String(e && e.message || e); });
 })();

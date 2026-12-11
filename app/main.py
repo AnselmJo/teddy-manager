@@ -15,16 +15,16 @@ import threading
 import time
 
 import httpx
-from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import boxlog, boxplan, builder, config, db, media, podcasts, tc, toniesjson, youtube
+from . import boxlog, boxplan, builder, categories, config, db, duplicates, media, podcasts, tc, toniesjson, youtube
 from .builder import worker
 
 VERSION = open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "VERSION")).read().strip()
-TESTED_TC = "v0.7.0"
+TESTED_TC = ("v0.7.0", "v0.7.1")   # damit getestet; andere Versionen zeigen einen Hinweis
 STATIC = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
 
@@ -59,7 +59,26 @@ def valid_color(c):
     return c in config.COLORS or bool(HEX.fullmatch(c or ""))
 
 
-def media_out(m):
+class CatMap(dict):
+    """{media_id: [category_id, …]} plus .src {media_id: Quelle} (manual > rule > ai)."""
+    src = None
+
+
+def cat_map(ids=None):
+    """Einmal für viele Titel laden statt pro Titel."""
+    out = CatMap()
+    out.src = {}
+    rank = {"manual": 3, "rule": 2, "ai": 1}
+    for r in db.q("SELECT media_id, category_id, source FROM media_categories"):
+        out.setdefault(r["media_id"], []).append(r["category_id"])
+        if rank.get(r["source"], 0) > rank.get(out.src.get(r["media_id"]), 0):
+            out.src[r["media_id"]] = r["source"]
+    return out
+
+
+def media_out(m, cats=None):
+    if cats is None:
+        cats = cat_map()
     on = db.q("""SELECT DISTINCT t.id, t.name, t.color FROM playlist p JOIN tonies t ON t.id=p.tonie_id
                  WHERE p.media_id=? AND t.deleted_at IS NULL ORDER BY t.name""", (m["id"],))
     used = len(on)
@@ -76,6 +95,8 @@ def media_out(m):
             "is_new": bool(m["is_new"]), "clip_start": m["clip_start"],
             "tonies": [{"id": x["id"], "name": x["name"], "hex": config.color_hex(x["color"])} for x in on],
             "audio": f"/api/media/{m['id']}/audio", "original": f"/api/media/{m['id']}/original",
+            "cats": sorted(cats.get(m["id"], [])), "cat_manual": bool(m["cat_manual"]),
+            "cat_src": "manual" if m["cat_manual"] else (getattr(cats, "src", None) or {}).get(m["id"]),
             "created": m["created"]}
 
 
@@ -97,15 +118,18 @@ def tonie_out(t, detail=False):
         "archived": bool(t["archived"]),
         "draft": bool(t["hold"] and d["kind"] == "playlist" and t["built_key"] != d["key"]),
         "ruid": tc.uid_to_ruid(t["uid"]),
+        "ver": t["built_key"] or "",          # ändert sich mit jedem Bauen (fürs „Aufs Handy laden“)
         "box_state": boxlog.box_state(t),
         "last_seen": (db.q1("SELECT MAX(ts) ts FROM tag_events WHERE ruid=?", (tc.uid_to_ruid(t["uid"]),)) or {}).get("ts"),
         "playable": bool(t["built_source"]) if t["mode"] == "playlist" else bool(d["station"]),
         "sleep": {"on": bool(t["sleep_mode"]), "minutes": t["sleep_minutes"], "end_pct": t["sleep_end_pct"],
                   "stop": bool(t["sleep_stop"]), "repeat": bool(t["sleep_repeat"])},
         "podcast": (db.q1("SELECT id, title FROM podcasts WHERE tonie_id=? AND deleted_at IS NULL", (t["id"],)) or None),
+        "theme": t["category_id"] if t["category_id"] else (categories.guess_theme(t["name"]) if detail else None),
     }
     if detail:
-        out["tracks"] = [media_out(m) for m in tracks]
+        cm = cat_map()
+        out["tracks"] = [media_out(m, cm) for m in tracks]
         out["covers"] = [{"id": m["cover_id"], "url": img_url(m["cover_id"])} for m in tracks if img_url(m["cover_id"])]
     return out
 
@@ -144,7 +168,14 @@ async def pin_guard(request: Request, call_next):
         token = _pin_token()
         if token and not hmac.compare_digest(request.cookies.get("tm_auth", ""), token):
             return JSONResponse({"detail": "PIN"}, status_code=401)
-    return await call_next(request)
+    resp = await call_next(request)
+    if p.startswith("/api/"):   # Zustand der TeddyCloud-Verbindung für die Warnleiste in der App
+        st = tc.STATE
+        if st["ok"] is False:
+            resp.headers["X-TC"] = "down"
+        elif st["auth"]:
+            resp.headers["X-TC"] = "auth"
+    return resp
 
 
 def _auth_cookie(r):
@@ -164,11 +195,60 @@ def auth(body: dict = Body(...)):
 
 
 def tc_version():
+    if tc.STATE["ok"] is None or time.time() - (tc.STATE["checked"] or 0) > 20:
+        tc.ping()
+    return tc.STATE["version"] if tc.STATE["ok"] else None
+
+
+def tc_status():
+    st = tc.STATE
+    return {"ok": bool(st["ok"]), "since": st["since"], "error": st["error"], "auth": st["auth"],
+            "version": st["version"], "tested": TESTED_TC, "user": tc.credentials()[0]}
+
+
+@app.get("/api/teddycloud")
+def teddycloud_status():
+    tc.ping()
+    return tc_status()
+
+
+@app.post("/api/teddycloud/login")
+def teddycloud_login(body: dict = Body(...)):
+    """Zugangsdaten, falls in TeddyCloud die Web-Anmeldung eingeschaltet ist (leer = keine Anmeldung)."""
+    user = str(body.get("user") or "").strip()[:64]
+    db.set_setting("tc_user", user or None)
+    if "password" in body:
+        db.set_setting("tc_pass", str(body.get("password") or "") or None)
+    tc._reset_client()
+    if user:
+        try:
+            tc.login()
+        except tc.AuthRequired as e:
+            raise HTTPException(400, str(e))
+        except tc.TCError as e:
+            raise HTTPException(502, str(e))
+    tc.ping()
+    return tc_status()
+
+
+@app.post("/api/teddycloud/tonies-update")
+def teddycloud_tonies_update():
+    """Offizielle Figurenliste in TeddyCloud aktualisieren (neue Original-Tonies werden erkannt)."""
     try:
-        with httpx.Client(base_url=config.TC_URL, timeout=5) as c:
-            return c.get("/api/settings/get/internal.version.id").text.strip()[:40]
-    except httpx.HTTPError:
-        return None
+        tc.update_tonies_json()
+        tc.reload_tonies()
+    except tc.TCError as e:
+        raise HTTPException(502, str(e))
+    return {"ok": True}
+
+
+def _retry_failed(ok, was):
+    """TeddyCloud wieder da: Tonies, die an der Verbindung gescheitert sind, sofort erneut bauen (nicht solche mit
+    kaputter Quelldatei – die würden nur wieder scheitern)."""
+    if ok and was is False:
+        for r in db.q("SELECT id FROM tonies WHERE status='error' AND status_msg LIKE '%Neuer Versuch in 1 Minute.' "
+                      "AND deleted_at IS NULL"):
+            worker.mark(r["id"], 2)
 
 
 @app.get("/api/settings")
@@ -180,6 +260,7 @@ def settings_get():
     free = shutil.disk_usage(config.LIB_DIR).free
     return {"pin_set": bool(db.get_setting("pin_hash")), "term": config.TERM, "term_plural": config.TERM_PLURAL,
             "version": VERSION, "teddycloud": ver is not None, "tc_version": ver, "tc_tested": TESTED_TC,
+            "tc": tc_status(),
             "busy": worker.busy(), "lang": db.get_setting("lang", "de"), "usage": usage, "free": free,
             "kids": db.get_setting("kids") == "1", "boxlog": boxlog.status()}
 
@@ -244,8 +325,28 @@ def backup_download():
 
 
 @app.get("/api/health")
-def health():
-    return {"ok": True, "version": VERSION}
+def health(tc_check: int = Query(0, alias="tc")):
+    """Für Docker und die Update-Skripte. ?tc=1 prüft die TeddyCloud-Verbindung sofort (ok bleibt davon unberührt)."""
+    if tc_check:
+        tc.ping()
+    return {"ok": True, "version": VERSION, "tc_ok": bool(tc.STATE["ok"]),
+            "tc_version": (tc.STATE["version"] or "") if tc.STATE["ok"] else ""}
+
+
+@app.get("/api/updates")
+def updates_info():
+    """Automatische Updates: eingerichtet? letzte Läufe? (Dateien schreiben die Skripte in data/)"""
+    def read(name):
+        try:
+            with open(os.path.join(config.DATA_DIR, name)) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+    auto = read("autoupdate.json") or {}
+    image = os.environ.get("IMAGE", "")
+    return {"auto": auto, "teddy_manager": read("update-teddy-manager.json"), "teddycloud": read("update-teddycloud.json"),
+            "source": "github" if image.startswith("ghcr.io/") else "local", "image": image, "version": VERSION,
+            "tc_version": tc.STATE["version"]}
 
 
 @app.post("/api/sync")
@@ -447,6 +548,11 @@ def tonie_patch(tid: int, body: dict = Body(...)):
         fields["hold"] = 1          # Entwurf – gebaut wird erst mit „Auf Tonie laden“
     if fields.get("mode") == "radio" or "station_id" in fields:
         fields["hold"] = 0          # Radio gilt sofort
+    if "theme" in body:      # Thema (Kategorie) – nur Vorauswahl beim Hinzufügen, kein neuer Build
+        cid = body["theme"]
+        need(cid is None or db.q1("SELECT 1 FROM categories WHERE id=?", (int(cid),)), "Kategorie?")
+        with db.tx() as c:
+            c.execute("UPDATE tonies SET category_id=? WHERE id=?", (int(cid) if cid else None, tid))
     if "archived" in body:   # nur Anzeige – der Tonie bleibt in TeddyCloud eingerichtet
         with db.tx() as c:
             c.execute("UPDATE tonies SET archived=? WHERE id=?", (1 if body["archived"] else 0, tid))
@@ -725,17 +831,157 @@ async def _handle_uploads(files, kind, album="", album_pos=0):
     return results
 
 
+# ---------- Kategorien ----------
+def cat_out(c, counts=None):
+    if counts is None:
+        counts = {r["category_id"]: r["n"] for r in db.q(
+            """SELECT category_id, COUNT(*) n FROM media_categories mc JOIN media m ON m.id=mc.media_id
+               WHERE m.deleted_at IS NULL GROUP BY category_id""")}
+    return {"id": c["id"], "name": c["name"], "color": c["color"], "hex": config.color_hex(c["color"]),
+            "words": c["words"], "count": counts.get(c["id"], 0)}
+
+
+def ai_out():
+    cfg = categories.ai_config()
+    return {"url": cfg["url"], "model": cfg["model"], "key_set": bool(cfg["key"]), "enabled": categories.ai_enabled(cfg)}
+
+
+@app.get("/api/categories")
+def categories_list():
+    cats = categories.categories()
+    counts = {r["category_id"]: r["n"] for r in db.q(
+        """SELECT category_id, COUNT(*) n FROM media_categories mc JOIN media m ON m.id=mc.media_id
+           WHERE m.deleted_at IS NULL GROUP BY category_id""")}
+    stats = db.q1("""SELECT COUNT(*) total,
+                     SUM(CASE WHEN id NOT IN (SELECT media_id FROM media_categories) THEN 1 ELSE 0 END) none
+                     FROM media WHERE deleted_at IS NULL AND kind!='podcast'""")
+    return {"categories": [cat_out(c, counts) for c in cats], "ai": ai_out(),
+            "status": {**categories.STATE, "pending": categories.pending_count(),
+                       "total": stats["total"] or 0, "none": stats["none"] or 0}}
+
+
+def _cat_fields(body):
+    f = {}
+    if "name" in body:
+        f["name"] = str(body["name"]).strip()[:40]
+        need(f["name"], "Name?")
+    if "color" in body:
+        need(valid_color(body["color"]), "Farbe?")
+        f["color"] = body["color"].lower()
+    if "words" in body:
+        f["words"] = ", ".join(categories.words(str(body["words"])))[:2000]
+    return f
+
+
+@app.post("/api/categories")
+def category_create(body: dict = Body(...)):
+    f = {"color": "#42a5f5", "words": "", **_cat_fields(body)}
+    need(f.get("name"), "Name?")
+    pos = (db.q1("SELECT MAX(pos) p FROM categories")["p"] or 0) + 1
+    with db.tx() as c:
+        cid = c.execute("INSERT INTO categories(name,color,words,pos,created) VALUES(?,?,?,?,?)",
+                        (f["name"], f["color"], f["words"], pos, time.time())).lastrowid
+    return cat_out(db.q1("SELECT * FROM categories WHERE id=?", (cid,)))
+
+
+@app.patch("/api/categories/{cid}")
+def category_patch(cid: int, body: dict = Body(...)):
+    need(db.q1("SELECT 1 FROM categories WHERE id=?", (cid,)), "?", 404)
+    f = _cat_fields(body)
+    if f:
+        with db.tx() as c:
+            c.execute(f"UPDATE categories SET {', '.join(k + '=?' for k in f)} WHERE id=?", (*f.values(), cid))
+    return cat_out(db.q1("SELECT * FROM categories WHERE id=?", (cid,)))
+
+
+@app.delete("/api/categories")
+def categories_delete_all():
+    """Neu anfangen: alle Kategorien und Zuordnungen weg (z. B. um sie von der KI neu anlegen zu lassen)."""
+    with db.tx() as c:
+        c.execute("UPDATE tonies SET category_id=NULL")
+        c.execute("DELETE FROM media_categories")
+        c.execute("DELETE FROM categories")
+        c.execute("UPDATE media SET cat_manual=0, cat_at=NULL, ai_at=NULL")
+    return {"ok": True}
+
+
+@app.delete("/api/categories/{cid}")
+def category_delete(cid: int):
+    with db.tx() as c:
+        c.execute("UPDATE tonies SET category_id=NULL WHERE category_id=?", (cid,))
+        c.execute("DELETE FROM categories WHERE id=?", (cid,))
+    return {"ok": True}
+
+
+@app.post("/api/categories/run")
+def categories_run():
+    """Alle automatisch eingeordneten Titel neu einordnen (von Hand gesetzte bleiben)."""
+    categories.rerun_all()
+    return {"ok": True, "pending": categories.pending_count()}
+
+
+@app.post("/api/categories/ai")
+def categories_ai(body: dict = Body(...)):
+    """KI-Anbindung speichern. Leere Adresse = aus. Der Schlüssel wird nie zurückgegeben."""
+    url = str(body.get("url") or "").strip()
+    need(not url or re.match(r"^https?://", url), "Adresse muss mit http:// oder https:// beginnen")
+    db.set_setting("ai_url", url or None)
+    db.set_setting("ai_model", str(body.get("model") or "").strip() or None)
+    if "key" in body:
+        db.set_setting("ai_key", str(body.get("key") or "").strip() or None)
+    return ai_out()
+
+
+@app.get("/api/categories/prompt")
+def categories_prompt(lang: str = "de"):
+    """Text für einen kostenlosen KI-Chat (ChatGPT, Claude, Gemini …) zum Kopieren."""
+    return categories.prompt(lang)
+
+
+@app.post("/api/categories/answer")
+def categories_answer(body: dict = Body(...)):
+    """Eingefügte Chat-Antwort übernehmen (von Hand und Stichwörter gehen vor)."""
+    text = str(body.get("text") or "")
+    need(text.strip(), "Antwort fehlt")
+    try:
+        return categories.apply_answer(text[:200000])
+    except ValueError:
+        raise HTTPException(400, "Die Antwort enthält kein passendes JSON.")
+
+
+@app.post("/api/categories/ai/test")
+def categories_ai_test():
+    cfg = categories.ai_config()
+    need(categories.ai_enabled(cfg), "Adresse und Modell fehlen")
+    cats = categories.categories()
+    need(cats, "Keine Kategorien")
+    sample = [{"id": 1, "title": "Schlaf, Kindlein, schlaf", "artist": "", "album": ""},
+              {"id": 2, "title": "In der Weihnachtsbäckerei", "artist": "Rolf Zuckowski", "album": ""}]
+    t0 = time.time()
+    try:
+        res = categories.ai_classify(cats, sample, cfg, timeout=120)
+    except Exception as e:
+        raise HTTPException(502, f"KI antwortet nicht passend: {str(e)[:200]}")
+    names = {c["id"]: c["name"] for c in cats}
+    return {"ok": True, "seconds": round(time.time() - t0, 1),
+            "result": [{"title": s["title"], "cats": [names[i] for i in res.get(s["id"], [])]} for s in sample]}
+
+
 @app.get("/api/media")
 def media_list():
     rows = db.q("SELECT * FROM media WHERE deleted_at IS NULL ORDER BY created DESC")
-    return {"media": [media_out(m) for m in rows], "kinds": {k: v[:2] for k, v in config.KINDS.items()}}
+    cm = cat_map()
+    return {"media": [media_out(m, cm) for m in rows], "kinds": {k: v[:2] for k, v in config.KINDS.items()},
+            "categories": [cat_out(c) for c in categories.categories()], "duplicates": len(duplicates.find())}
 
 
 @app.post("/api/media")
 async def media_upload(files: list[UploadFile] = File(...), kind: str = Form("lied"),
                        album: str = Form(""), album_pos: int = Form(0)):
     need(kind in config.KINDS, "kind?")
-    return {"results": await _handle_uploads(files, kind, album.strip(), album_pos)}
+    res = await _handle_uploads(files, kind, album.strip(), album_pos)
+    categories.kick()
+    return {"results": res}
 
 
 @app.post("/share")
@@ -783,6 +1029,20 @@ def media_patch(mid: int, body: dict = Body(...)):
         fields["cover_id"] = body["cover_id"]
     if "is_new" in body:
         fields["is_new"] = 1 if body["is_new"] else 0
+    if "cats" in body:       # von Hand gesetzt; None = wieder automatisch einordnen
+        if body["cats"] is None:
+            fields["cat_manual"], fields["cat_at"] = 0, None
+            with db.tx() as c:
+                c.execute("DELETE FROM media_categories WHERE media_id=? AND source='manual'", (mid,))
+        else:
+            ids = [int(i) for i in body["cats"]]
+            valid = {c["id"] for c in categories.categories()}
+            need(all(i in valid for i in ids), "Kategorie?")
+            with db.tx() as c:
+                c.execute("DELETE FROM media_categories WHERE media_id=?", (mid,))
+                c.executemany("INSERT INTO media_categories(media_id,category_id,source) VALUES(?,?,'manual')",
+                              [(mid, i) for i in dict.fromkeys(ids)])
+            fields["cat_manual"] = 1
     if "cuts" in body:   # Schnittbereiche [[start, ende, herkunft]] – Original bleibt unverändert
         length = m["clip_end"] if m["clip_end"] is not None else m["duration"]
         cuts = []
@@ -798,6 +1058,8 @@ def media_patch(mid: int, body: dict = Body(...)):
             warm_preview(mid)
             for tid in affected_tonies([mid]):
                 worker.mark(tid)
+        if fields.get("cat_manual") == 0:
+            categories.kick()
         if "title" in fields:  # Trackliste in TeddyCloud aktualisieren
             for tid in affected_tonies([mid]):
                 worker.mark(tid)
@@ -823,6 +1085,35 @@ def media_restore_many(body: dict = Body(...)):
     for tid in affected_tonies(ids):
         worker.mark(tid, 1)
     return {"ok": True}
+
+
+@app.get("/api/media/duplicates")
+def media_duplicates():
+    rows = {m["id"]: m for m in db.q("SELECT * FROM media WHERE deleted_at IS NULL")}
+    cm = cat_map()
+    return {"groups": [[media_out(rows[i], cm) for i in g] for g in duplicates.find()]}
+
+
+@app.post("/api/media/duplicates/ignore")
+def media_duplicates_ignore(body: dict = Body(...)):
+    ids = [int(i) for i in body.get("ids", [])]
+    need(len(ids) > 1, "?")
+    duplicates.ignore(ids)
+    return {"ok": True}
+
+
+@app.post("/api/media/merge")
+def media_merge(body: dict = Body(...)):
+    """Doppelte zusammenführen: `keep` ersetzt `remove` in allen Tonies, `remove` kommt in den Papierkorb."""
+    keep = int(body.get("keep") or 0)
+    remove = [int(i) for i in body.get("remove", [])]
+    ids = [keep, *remove]
+    found = db.q(f"SELECT id FROM media WHERE deleted_at IS NULL AND id IN ({','.join('?' * len(ids))})", tuple(ids))
+    need(remove and len(found) == len(set(ids)), "Titel?")
+    touched = duplicates.merge(keep, remove, time.time())
+    for tid in touched:
+        worker.mark(tid, 10)
+    return {"merged": len(remove), "tonies": len(touched)}
 
 
 @app.get("/api/media/{mid}")
@@ -1003,6 +1294,8 @@ def yt_album(browse_id: str):
 async def proxy_audio(url, request, media_type=None):
     """Audio durchreichen – mit Range-Anfragen, damit der Mini-Player spulen kann."""
     headers = {"Range": request.headers["range"]} if "range" in request.headers else {}
+    if url.startswith(config.TC_URL):
+        headers.update(tc.auth_headers())
     client = httpx.AsyncClient(timeout=30, follow_redirects=True)
     upstream = await client.send(client.build_request("GET", url, headers=headers), stream=True)
     if upstream.status_code >= 400:
@@ -1029,6 +1322,42 @@ async def tag_play(ruid: str, request: Request):
     info = await run_in_threadpool(tc.tag_info, ruid)
     need(info.get("valid") and info.get("audioUrl"), "Kein Inhalt auf dem Server.", 404)
     return await proxy_audio(config.TC_URL + info["audioUrl"], request, "audio/ogg")
+
+
+def _tc_at_least(*want):
+    ver = tc.STATE["version"] or ""
+    nums = tuple(int(x) for x in re.findall(r"\d+", ver)[:3])
+    return bool(nums) and nums >= want
+
+
+@app.get("/api/tags/{ruid}/tracks")
+async def tag_tracks(ruid: str, request: Request, n: str = Query(...)):
+    """Einzelne Kapitel einer Figur als Datei (1 Kapitel: .ogg, mehrere: .zip) – schneidet TeddyCloud ab 0.7.1 aus der
+    TAF heraus, ohne neu zu kodieren. Nummern ab 1, z. B. n=2 oder n=1,4,5."""
+    need(re.fullmatch(r"[0-9a-f]{16}", ruid), "?")
+    nums = [int(x) for x in re.findall(r"\d+", n)][:99]
+    need(nums and all(x >= 1 for x in nums), "Kapitel?")
+    if not _tc_at_least(0, 7, 1):
+        await run_in_threadpool(tc.ping)
+        need(_tc_at_least(0, 7, 1), "Einzelne Kapitel brauchen TeddyCloud 0.7.1 oder neuer.", 409)
+    info = await run_in_threadpool(tc.tag_info, ruid)
+    need(info.get("valid") and info.get("audioUrl"), "Kein Inhalt auf dem Server.", 404)
+    need(max(nums) <= len(info.get("trackSeconds") or []), "Kapitel?")
+    ti = info.get("tonieInfo") or {}
+    base = " – ".join(x for x in dict.fromkeys([ti.get("series"), ti.get("episode")]) if x) or ruid
+    tracks = ti.get("tracks") or []
+    if len(nums) == 1:
+        name = f"{nums[0]:02d} " + (tracks[nums[0] - 1] if nums[0] <= len(tracks) else base)
+        fname, mtype = name + ".ogg", "audio/ogg"
+    else:
+        fname, mtype = base + ".zip", "application/zip"
+    fname = re.sub(r'[\\/:*?"<>|]+', " ", fname).strip()[:120]
+    url = config.TC_URL + info["audioUrl"].split("?")[0] + "?tracks=" + ",".join(map(str, nums))
+    resp = await proxy_audio(url, request, mtype)
+    from urllib.parse import quote
+    resp.headers["Content-Disposition"] = f"attachment; filename=\"tracks{'.ogg' if len(nums) == 1 else '.zip'}\"; " \
+                                          f"filename*=UTF-8''{quote(fname)}"
+    return resp
 
 
 @app.get("/api/tags/{ruid}/chapters")
@@ -1322,7 +1651,8 @@ def podcast_out(p, episodes=False):
            "tonie": t, "keep": p["keep"], "newest_first": bool(p["newest_first"]), "status": p["status"], "error": p["error"],
            "last_check": p["last_check"], "count": n}
     if episodes:
-        out["episodes"] = [media_out(m) for m in db.q("""SELECT * FROM media WHERE podcast_id=? AND deleted_at IS NULL
+        cm = cat_map()
+        out["episodes"] = [media_out(m, cm) for m in db.q("""SELECT * FROM media WHERE podcast_id=? AND deleted_at IS NULL
                                                          ORDER BY published DESC""", (p["id"],))]
     return out
 
@@ -1540,6 +1870,7 @@ def purge():
         still_used = db.q1("SELECT id FROM media WHERE path=? AND id<>? AND deleted_at IS NULL", (m["path"], m["id"]))
         if config.media_owned(m["path"]) and not still_used and os.path.exists(p):
             os.remove(p)
+            builder.remove_sidecar(p)
         with db.tx() as c:
             c.execute("DELETE FROM media WHERE id=?", (m["id"],))
         log.info("Endgültig gelöscht: %s", m["title"])
@@ -1593,10 +1924,13 @@ def startup():
         shutil.rmtree(old_norm, ignore_errors=True)
     db.init()
     worker.start()
+    tc.on_change(_retry_failed)
+    tc.start_monitor()
     youtube.start()
     podcasts.start()
     boxlog.start()
     boxplan.start()
+    categories.start(db.get_setting("lang", "de"))
     threading.Thread(target=housekeeping, daemon=True, name="housekeeping").start()
     log.info("Teddy Manager %s gestartet", VERSION)
 

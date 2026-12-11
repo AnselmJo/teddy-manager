@@ -213,6 +213,13 @@ def remove_old_build(old_source, new_source):
     if p and os.path.exists(p):
         os.remove(p)
         log.info("Alte TAF entfernt: %s", p)
+    remove_sidecar(p)
+
+
+def remove_sidecar(p):
+    """TeddyCloud ab 0.7.1 legt neben Library-Dateien „<datei>.json“ an (Status „gehört“) – mit der Datei entfernen."""
+    if p and os.path.exists(p + ".json") and not os.path.exists(p):
+        os.remove(p + ".json")
 
 
 def reconcile(tid, force=False):

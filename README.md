@@ -21,9 +21,24 @@ skip), assigns it in TeddyCloud and keeps everything in sync.
   when it wakes up) or still plays the old one.
 - **Last placed** – the app notices when a figure is put on a box (read from TeddyCloud's log through a read-only
   Docker socket proxy) and offers to open it; a history shows recent placements.
-- **Kids view** (optional, own tab) – big tiles and a big player on the phone; leaving it needs the PIN.
+- **Kids view** – big tiles and a big player on the phone (Settings → Open kids view), full screen where the browser
+  allows it, the back button stays inside; leave it by holding the exit button, then the PIN if one is set.
+- **Categories** – your own categories, each with keywords: songs are sorted automatically from title, artist and
+  album (free, offline). Filter the library by colour chips (behind a toggle); when adding tracks to a tonie its theme
+  is preselected, an “Unused” filter and a badge show on how many tonies a song already is.
+- **AI sorting (optional, off by default)** – also sorts songs without matching keywords. Simplest and free: copy the
+  list, paste it into the free version of ChatGPT, Claude or Gemini and paste the answer back – no account link, no key.
+  The prompt contains your categories; the AI may suggest new ones (with keywords) when none fits, or create a set
+  from scratch. Or connect [Ollama](https://ollama.com) in your network or any service with an OpenAI-compatible API.
+  Only title, artist and album are sent. Priority: by hand > keywords > AI, also when re-sorting.
+- **Duplicate songs** – same title and artist with a similar length (or the same YouTube video); merging keeps one and
+  replaces the others in every tonie.
+- **Phone player** – lock-screen and headphone controls with chapters, sleep timer (minutes or end of chapter),
+  and “Save to phone” for listening without a connection (needs the https address with a certificate the phone trusts; when away, open the same address or the app icon – it starts from storage).
 - **Play on the phone** – play any custom tonie (and original/Creative Tonies whose content the box has cached) with
   chapter skipping and a seekable mini player; see on which tonies a track is used and jump there.
+- **Single chapters** – open the chapter list of any figure, play from a chapter or download selected chapters
+  unchanged (one as Ogg, several as ZIP; downloading needs TeddyCloud 0.7.1+).
 - **Sleep mode** – a tonie gets quieter over 15–90 minutes and then stops (repeats the playlist if needed).
   The volume curve is rendered into the audio, since the box can't do this itself.
 - **Library** – upload songs and stories (Opus, MP3, M4A/M4B, FLAC, WAV, TAF), multi-part stories with natural
@@ -35,13 +50,17 @@ skip), assigns it in TeddyCloud and keeps everything in sync.
 - **Import by link (optional, off by default)** – share a YouTube / YouTube Music link from your phone (via the
   *HTTP Shortcuts* app) or search YouTube Music inside the app with a seekable preview. Picks the clean song version
   of music videos, removes SponsorBlock segments and silence non-destructively. See the legal note below.
+- **Always connected to TeddyCloud** – retries, a status check every 30 s, a warning bar when it is unreachable,
+  automatic rebuild of tonies that failed meanwhile, support for TeddyCloud's optional web login.
+- **Automatic updates (optional)** – monthly updates of Teddy Manager and TeddyCloud with backup, check and
+  automatic rollback; one command to switch on (see below).
 - **Robust** – one build queue, atomic TAF builds (old content stays until the new one is verified), idempotent sync
-  (“sync everything” restores the desired state), daily database backups, automatic rollback on failed updates.
+  (“sync everything” restores the desired state), daily database backups.
 - German and English UI, light and dark mode, installable PWA, optional 4-digit PIN.
 
 ## Requirements
 
-- A running **TeddyCloud** (tested with **v0.7.0**) in Docker, with its web API reachable from the manager's
+- A running **TeddyCloud** (tested with **v0.7.0** and **v0.7.1**) in Docker, with its web API reachable from the manager's
   container (same Docker network).
 - Access to TeddyCloud's data folders `library/`, `custom_img/` and `config/` (bind mounts).
 - Docker with Compose. Runs fine on a Raspberry Pi 4.
@@ -71,7 +90,8 @@ Open `http://<server>:8090/`.
 | `TC_LOG_URL` | (proxy URL) | Set to empty to disable log reading (then also remove the `teddy-manager-logs` service) |
 | `IMAGE` | – | Use a published image instead of building locally |
 | `TM_FOLDER` / `IMG_FOLDER` | `_teddy-manager` / `teddy-manager` | Own folders inside TeddyCloud's `library/` and `custom_img/` |
-| `UPDATE_REPO` | – | `owner/repo` – shows a notice in the settings when a newer release exists |
+| `UPDATE_REPO` | `AnselmJo/teddy-manager` | Shows a notice in the settings when a newer release exists (empty = off) |
+| `TC_USER` / `TC_PASS` | – | Only if TeddyCloud's web login is switched on (can also be entered in the app) |
 
 **About the Docker socket proxy:** “last placed” needs TeddyCloud's log. The compose file adds
 `tecnativa/docker-socket-proxy` with read-only container access (`CONTAINERS=1`, `POST=0`) on an internal network that
@@ -130,11 +150,33 @@ The version lives in [`VERSION`](VERSION) and follows [Semantic Versioning](http
 ## Updating, backup
 
 ```bash
-./update.sh            # git pull (if cloned), backup DB, build or pull the image, start, health check, roll back on failure
+./update.sh                     # Teddy Manager: backup DB, get the new version, start, health check, roll back on failure
+scripts/update-teddycloud.sh    # TeddyCloud: backup config + certs, pull, restart, check, roll back on failure
 ```
 
-With `UPDATE_REPO` set, the settings page shows when a newer release is available. Releases are built by
-`.github/workflows/release.yml` when you push a tag like `v0.1.0`.
+`update.sh` takes the new version from the image in `IMAGE` (recommended: `ghcr.io/anselmjo/teddy-manager:latest`),
+otherwise from `git pull` in a cloned folder, otherwise it builds the code that is there.
+
+**Automatic updates** – once, in the Teddy Manager folder:
+
+```bash
+echo "IMAGE=ghcr.io/anselmjo/teddy-manager:latest" >> .env    # skip if you build yourself from a git clone
+scripts/autoupdate.sh on        # monthly: TeddyCloud on the 1st at 4:00, Teddy Manager at 4:30
+scripts/autoupdate.sh on tm     # … or only Teddy Manager
+scripts/autoupdate.sh off       # switch off again
+```
+
+This adds two lines to your user's crontab (the user needs Docker access). An update only counts as done when
+the app answers and – for TeddyCloud – Teddy Manager reaches it and a short encoding test (one second of silence)
+works; otherwise the previous version is started again. Results: `data/update.log` and *Settings → Updates*.
+TeddyCloud's folder is expected at `../teddycloud` (set `TEDDYCLOUD_DIR` in `.env` otherwise).
+
+> **Raspberry Pi 4 and TeddyCloud 0.7.1:** the standard image does not start there
+> ([teddycloud#589](https://github.com/toniebox-reverse-engineering/teddycloud/issues/589)) and the `latest_alpine`
+> image crashes when encoding. The update script notices both and keeps 0.7.0 running; it tries again next month.
+
+The settings page shows when a newer release is available. Releases are built by
+`.github/workflows/release.yml` when you push a tag like `v0.1.1`.
 
 Daily database backups are stored in `data/backups/`; the settings page also offers a download.
 

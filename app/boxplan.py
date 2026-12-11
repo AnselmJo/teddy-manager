@@ -58,9 +58,13 @@ def current_values(box_id):
 
 
 def apply(box_id, values):
+    changed = False
     for k, v in values.items():
         if k in KEYS:
             tc.set_box_setting(box_id, KEYS[k], _fmt(v))
+            changed = True
+    if changed:
+        tc.save_settings()
 
 
 def tick():
