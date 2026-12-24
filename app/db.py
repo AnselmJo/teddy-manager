@@ -2,6 +2,7 @@ import glob
 import json
 import logging
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -263,21 +264,26 @@ def backups():
 
 def _repair():
     """Beschädigte Datenbank (Stromausfall, SD-Karte) durch die letzte gute Sicherung ersetzen. Die beschädigte Datei bleibt liegen."""
-    if not os.path.exists(config.DB_PATH) or _healthy(config.DB_PATH):
-        return None
+    if _healthy(config.DB_PATH) if os.path.exists(config.DB_PATH) else not backups():
+        return None                 # in Ordnung oder ganz neu. Fehlt sie trotz Sicherungen, wurde eine Reparatur unterbrochen
     stamp = time.strftime("%Y%m%d-%H%M%S")
+    good, fresh = next((b for b in backups() if _healthy(b)), None), config.DB_PATH + ".new"
+    if good:
+        _copy(good, fresh)          # erst die Kopie, dann der Tausch: Ist die Platte voll, bleibt alles, wie es ist
     for suffix in ("", "-wal", "-shm"):
         if os.path.exists(config.DB_PATH + suffix):
             os.replace(config.DB_PATH + suffix, os.path.join(config.DATA_DIR, f"damaged-{stamp}.sqlite{suffix}"))
-    good = next((b for b in backups() if _healthy(b)), None)
     if good:
-        _copy(good, config.DB_PATH)
+        os.replace(fresh, config.DB_PATH)
     log.error("Datenbank beschädigt (gesichert als damaged-%s.sqlite), wiederhergestellt aus: %s", stamp, good or "– keine Sicherung –")
     return {"ts": time.time(), "from": os.path.basename(good) if good else ""}
 
 
 def _copy(source, target):
     """Konsistente Kopie über die SQLite-Sicherung, erst am Ende unter dem richtigen Namen."""
+    for suffix in ("", "-journal", "-wal", "-shm"):     # Rest eines abgebrochenen Versuchs
+        if os.path.exists(target + ".tmp" + suffix):
+            os.remove(target + ".tmp" + suffix)
     src, dst = sqlite3.connect(source, timeout=30), sqlite3.connect(target + ".tmp")
     try:
         src.backup(dst)
@@ -367,12 +373,37 @@ def export(target):
     return target
 
 
+def _clean(source):
+    """Eine Sicherung kann von irgendwem stammen: keine Pfade aus den eigenen Ordnern heraus, keine Geheimnisse, keine Trigger."""
+    c = sqlite3.connect(source)
+    try:
+        tables = {r[0]: r[1] for r in c.execute("SELECT name, type FROM sqlite_master WHERE type<>'index'")}
+        bad = set(tables.values()) - {"table"}
+        rel = [p for p, in c.execute("SELECT path FROM media")] if "media" in tables else []
+        rel += [str(s).removeprefix("lib://") for s, in c.execute("SELECT built_source FROM tonies") if s] if "tonies" in tables else []
+        bad |= {p for p in rel if not config.inside("/x", str(p)) or os.path.normpath(str(p)) != p}
+        if "images" in tables:
+            bad |= {f for f, in c.execute("SELECT file FROM images") if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", str(f))}
+        if bad:
+            log.warning("Sicherung abgelehnt: %s", sorted(map(str, bad))[:5])
+            raise ValueError("Die Sicherung enthält unerwartete Dateien.")
+        if "settings" in tables:
+            c.execute(f"DELETE FROM settings WHERE key IN ({','.join('?' * len(SECRETS))})", SECRETS)
+        c.commit()
+    except sqlite3.DatabaseError as e:
+        raise ValueError("Die Sicherung ist beschädigt.") from e
+    finally:
+        c.close()
+
+
 def replace_with(source):
     """Inhalt durch den einer anderen Datenbank ersetzen (Wiederherstellen). Der bisherige Stand wird vorher gesichert.
     Offene Verbindungen bleiben gültig, weil SQLite in die vorhandene Datei schreibt."""
     if not _healthy(source):
         raise ValueError("Die Sicherung ist beschädigt.")
-    current = {k: get_setting(k) for k in SECRETS}
+    _clean(source)
+    current, ai_url = {k: get_setting(k) for k in SECRETS}, get_setting("ai_url")
+    journal = q("SELECT ts, ruid, action, before, after, first FROM journal")
     kept = os.path.join(config.BACKUP_DIR, f"restore-{time.strftime('%Y%m%d-%H%M%S')}.sqlite")
     _copy(config.DB_PATH, kept)
     src, dst = sqlite3.connect(source), connect()
@@ -382,7 +413,12 @@ def replace_with(source):
         src.close()
         dst.close()
     init()
+    if get_setting("ai_url") != ai_url:
+        current["ai_key"] = None        # der Schlüssel geht nur an den Dienst, für den er eingetragen wurde
     for k, v in current.items():        # stehen in keiner Sicherung – sonst wäre z. B. die PIN danach aus
-        if v is not None and get_setting(k) is None:
+        if v is not None:
             set_setting(k, v)
+    with tx() as c:                     # was die Figuren vor uns hatten, weiß der bisherige Stand besser als eine alte Sicherung
+        c.executemany("DELETE FROM journal WHERE ruid=?", [(r,) for r in {j["ruid"] for j in journal}])
+        c.executemany("INSERT INTO journal(ts,ruid,action,before,after,first) VALUES(:ts,:ruid,:action,:before,:after,:first)", journal)
     return kept

@@ -250,6 +250,8 @@ def content_state(info):
 def content_set(ruid, action="content", **fields):
     """Figur in TeddyCloud ändern: vorher merken, was dort stand (journal, für „zurück“ und die Deinstallation), hinterher
     nachsehen, ob es angekommen ist."""
+    if action == "content" and db.get_setting("uninstalled"):       # ein Bau, der bei der Deinstallation noch lief
+        raise TCError("Der Teddy Manager wird gerade entfernt.")
     before = content_state(tag_info(ruid))
     after = {**before, **fields}
     if before != after:
@@ -259,6 +261,8 @@ def content_set(ruid, action="content", **fields):
         got = tag_info(ruid)
         if got and (got.get("source") or "") != fields["source"]:
             raise Unexpected("TeddyCloud hat die Änderung an der Figur nicht übernommen.")
+    if action == "release":
+        journal.released(ruid)
 
 
 def encode(sources, target, timeout):

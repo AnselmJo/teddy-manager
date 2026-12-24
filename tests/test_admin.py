@@ -104,11 +104,15 @@ def test_report_hides_private_data(monkeypatch):
     os.makedirs(config.DATA_DIR, exist_ok=True)
     with open(config.LOG_PATH, "a", encoding="utf-8") as f:
         f.write(f"INFO Gebaut: Lottas Tonie ({UID}) von 192.168.178.20, https://feeds.example.org/geheim?token=abc, ich@example.org "
-                f"{tc.uid_to_ruid(UID)}\n")
+                f"{tc.uid_to_ruid(UID)}\n"
+                f"INFO -> 0001-lottas-tonie.taf {config.TM_SUB}/build/0001-gina-geloescht.taf Box AABBCCDDEEFF fe80::1ff:fe23:4567:890a kiste.fritz.box\n"
+                "WARNING Anfrage abgelehnt (host pi.familie-mueller.de): /  2026-12-24 15:24:50,337 anmeldename\n")
+    db.set_setting("tc_user", "anmeldename")
     text = watch.report([{"key": "teddycloud", "ok": True, "info": ""}])
-    for private in ("Lottas", UID, "192.168.178.20", "example.org", "token", tc.uid_to_ruid(UID)):
+    for private in ("Lottas", UID, "192.168.178.20", "example.org", "token", tc.uid_to_ruid(UID), "lottas", "gina", "AABBCCDDEEFF", "fe80", "kiste", "mueller", "anmeldename"):
         assert private not in text, private
-    assert "E004…0001" in text
+    db.set_setting("tc_user", None)
+    assert "E004…0001" in text and "15:24:50,337" in text and f"{config.TM_SUB}/build/…" in text
     with db.tx() as c:
         c.execute("DELETE FROM tonies WHERE uid=?", (UID,))
 

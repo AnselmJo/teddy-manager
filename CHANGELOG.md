@@ -54,6 +54,8 @@ have triggered actions in Teddy Manager, up to installing software in its contai
 
 **Fixed**
 
+- A playlist changed while its tonie was being built stayed on the old version, and “Load onto tonie” did nothing.
+- Changing one part of a split video from song to story made the other parts unplayable.
 - The start page no longer stays empty for several seconds while TeddyCloud is unreachable.
 - The podcast search uses the country of your device instead of always Germany.
 - Setting up a tonie could fail with “Internal Server Error” when its default picture was created twice at the same time.

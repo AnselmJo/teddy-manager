@@ -1,8 +1,13 @@
 """Einschlafmodus und Schnittbereiche – reine Logik, ohne ffmpeg/TeddyCloud."""
 import json
+import os
+import shutil
 import threading
 
-from app import builder, config, db
+import pytest
+from conftest import FIXTURES
+
+from app import builder, config, db, main
 
 
 def media_row(sha, duration, cuts=()):
@@ -80,3 +85,50 @@ def test_change_while_building_is_not_reported_as_finished():
     assert status() == "queued"
     with db.tx() as c:
         c.execute("DELETE FROM tonies WHERE id=?", (tid,))
+
+
+@pytest.fixture()
+def split_video():
+    with db.tx() as c:
+        tid = c.execute("INSERT INTO tonies(uid,name,color,created) VALUES('E00403500BBB0002','x','blau',0)").lastrowid
+        mids = [c.execute("INSERT INTO media(sha256,path,title,kind,duration,origin,created) VALUES(?,?,?,'lied',5,'upload',0)",
+                          (f"build{i}", f"{config.TM_SUB}/media/teil.mp3", f"Teil {i}")).lastrowid for i in range(2)]
+        c.execute("INSERT INTO playlist(tonie_id,media_id,pos) VALUES(?,?,0)", (tid, mids[0]))
+    folder = os.path.join(config.TM_DIR, "media")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "teil.mp3"), "wb") as f:
+        f.write(b"x")
+    yield tid, mids
+    with db.tx() as c:
+        c.execute("DELETE FROM tonies WHERE id=?", (tid,))
+        c.executemany("DELETE FROM media WHERE id=?", [(m,) for m in mids])
+
+
+def test_change_during_a_build_is_built_afterwards(split_video, monkeypatch):
+    """Auf dem Raspberry Pi dauert ein Bau Minuten. Was in der Zeit geändert wird, darf nicht als „schon gebaut“ gelten."""
+    tid, mids = split_video
+
+    def row():
+        return db.q1("SELECT * FROM tonies WHERE id=?", (tid,))
+
+    def encode(inputs, target, total, check):
+        shutil.copy(os.path.join(FIXTURES, "three-chapters.taf"), os.path.join(config.LIB_DIR, target))
+        with db.tx() as c:
+            c.execute("INSERT INTO playlist(tonie_id,media_id,pos) VALUES(?,?,1)", (tid, mids[1]))
+    monkeypatch.setattr(builder.compat, "encode", encode)
+    with db.tx() as c:
+        c.execute("UPDATE tonies SET loudnorm=0 WHERE id=?", (tid,))
+    before = builder.desired(row())
+    builder.build(row(), before["units"], before["key"])
+    assert row()["built_key"] == before["key"] != builder.desired(row())["key"]
+    assert builder.built_ok(row())
+    with db.tx() as c:      # wiederhergestellte Sicherung: Unter dem Namen liegt inzwischen etwas anderes
+        c.execute("UPDATE tonies SET built_hash=? WHERE id=?", ("0" * 40, tid))
+    assert not builder.built_ok(row())
+
+
+def test_parts_of_a_split_video_move_together(split_video):
+    _, mids = split_video
+    main.media_patch(mids[0], {"kind": "geschichte"})
+    paths = {r["path"] for r in db.q("SELECT path FROM media WHERE id IN (?,?)", mids)}
+    assert len(paths) == 1 and os.path.exists(config.media_abs(paths.pop()))

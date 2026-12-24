@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import shutil
+import struct
 import threading
 import time
 import traceback
@@ -139,7 +140,7 @@ def tonie_pic(t):
 
 def lib_path(source):
     if source and source.startswith("lib://"):
-        return os.path.join(config.LIB_DIR, source[len("lib://"):])
+        return config.inside(config.LIB_DIR, source[len("lib://"):])
     return None
 
 
@@ -163,7 +164,17 @@ def set_status(tid, status, msg=""):
         c.execute("UPDATE tonies SET status=?, status_msg=?, status_at=? WHERE id=?", (status, msg, time.time(), tid))
 
 
-def build(t, units):
+def built_ok(t):
+    """Liegt unter dem Namen noch genau das, was zuletzt gebaut wurde? Nach dem Wiederherstellen einer Sicherung nicht unbedingt."""
+    path = lib_path(t["built_source"])
+    try:
+        return bool(path) and (not t["built_hash"] or media.taf_info(path)["sha1"].upper() == t["built_hash"].upper())
+    except (OSError, ValueError, IndexError, KeyError, struct.error):
+        return False
+
+
+def build(t, units, key):
+    """key: Stand der Playlist, aus dem units stammt. Ändert sie sich während des Bauens, wird danach noch einmal gebaut."""
     if len(units) > config.MAX_TRACKS:
         raise BuildError(f"Höchstens {config.MAX_TRACKS} Kapitel pro Tonie möglich ({len(units)}).")
     total = sum(u["duration"] for u in units)
@@ -201,7 +212,7 @@ def build(t, units):
     with db.tx() as c:
         c.execute("""UPDATE tonies SET built_key=?, built_source=?, built_audio_id=?, built_hash=?, built_seconds=?,
                      hint_until=?, built_at=strftime('%s','now') WHERE id=?""",
-                  (desired(t)["key"], new_source, info["audio_id"], info["sha1"].upper(),
+                  (key, new_source, info["audio_id"], info["sha1"].upper(),
                    json.dumps([round(start) for start, _ in info["chapters"]]), time.time() + 15 * 60, t["id"]))
     log.info("Gebaut: %s (%s) -> %s, audio_id=%s", t["name"], t["uid"], final_name, info["audio_id"])
     return old_source, new_source
@@ -209,7 +220,8 @@ def build(t, units):
 
 def remove_old_build(old_source, new_source):
     """Alte TAF entfernen – nur eigene Dateien und nur, wenn kein anderer Tonie sie nutzt."""
-    if not old_source or old_source == new_source or not old_source.startswith(f"lib://{config.TM_SUB}/build/"):
+    if not old_source or old_source == new_source or not old_source.startswith(f"lib://{config.TM_SUB}/build/") \
+            or not config.media_owned(old_source[len("lib://"):]):
         return
     if db.q1("SELECT id FROM tonies WHERE built_source=?", (old_source,)):
         return
@@ -264,10 +276,9 @@ def reconcile(tid, force=False):
         return
     old_new = None
     if d["kind"] == "playlist":
-        src_path = lib_path(t["built_source"])
-        if t["built_key"] != d["key"] or not src_path or not os.path.exists(src_path):
+        if t["built_key"] != d["key"] or not built_ok(t):
             set_status(tid, "building", "Wird vorbereitet…")
-            old_new = build(t, d["units"])
+            old_new = build(t, d["units"], d["key"])
             t = db.q1("SELECT * FROM tonies WHERE id=?", (tid,))
         source = t["built_source"]
     elif d["kind"] == "radio":
@@ -312,10 +323,10 @@ class Worker(threading.Thread):
         with self.cv:
             prev = self.due.get(tid)
             self.due[tid] = (time.time() + delay, force or (prev[1] if prev else False))
+            if self.current != tid:     # noch unter der Sperre: Sonst ist der Bau womöglich schon fertig und der Status bleibt hängen
+                with db.tx() as c:
+                    c.execute("UPDATE tonies SET status='queued', status_msg='' WHERE id=? AND deleted_at IS NULL", (tid,))
             self.cv.notify()
-        if self.current != tid:
-            with db.tx() as c:
-                c.execute("UPDATE tonies SET status='queued', status_msg='' WHERE id=? AND deleted_at IS NULL", (tid,))
 
     def done(self, tid, status):
         """Fertig – außer jemand hat den Tonie währenddessen geändert: Dann steht er gleich wieder an und gilt nicht als fertig."""

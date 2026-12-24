@@ -10,9 +10,15 @@ KEEP_S = 365 * 86400
 
 def add(ruid, action, before, after):
     with db.tx() as c:
-        first = not c.execute("SELECT 1 FROM journal WHERE ruid=? AND first=1", (ruid,)).fetchone()
+        first = action != "release" and not c.execute("SELECT 1 FROM journal WHERE ruid=? AND first=1", (ruid,)).fetchone()
         c.execute("INSERT INTO journal(ts,ruid,action,before,after,first) VALUES(?,?,?,?,?,?)",
                   (time.time(), ruid, action, json.dumps(before), json.dumps(after), int(first)))
+
+
+def released(ruid):
+    """Die Figur gehört uns nicht mehr. Wird sie später neu eingerichtet, zählt, was sie dann hatte."""
+    with db.tx() as c:
+        c.execute("UPDATE journal SET first=0 WHERE ruid=?", (ruid,))
 
 
 def original(ruid):

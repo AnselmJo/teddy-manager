@@ -105,3 +105,30 @@ def test_failed_update_brings_everything_back(monkeypatch, capsys, broken):
     d, code, out = swap(monkeypatch, capsys, broken)
     assert code == 1 and out["step"] == "error"
     assert state(d) == {"teddy-manager": ("old", True), "teddy-manager-logs": ("old", True)}
+
+
+def test_rollback_goes_on_when_docker_fails(monkeypatch, capsys):
+    """Auf einer langsamen SD-Karte läuft das Löschen in eine Zeitüberschreitung: Der alte Container muss trotzdem wieder laufen."""
+    d = Docker(("teddy-manager",))
+
+    def slow(method, path, *a, **kw):
+        if method == "DELETE" and "-old" not in path:
+            raise TimeoutError("timed out")
+        return d(method, path, *a, **kw)
+    monkeypatch.setattr(helper, "docker", slow)
+    monkeypatch.setattr(helper.time, "sleep", lambda s: None)
+    assert helper.replace(REF) == 1
+    assert state(d)["teddy-manager"] == ("old", True) and state(d)["teddy-manager-logs"] == ("old", True)
+
+
+def test_leftover_of_a_good_update_is_no_reason_to_go_back(monkeypatch, capsys):
+    d = Docker()
+
+    def slow(method, path, *a, **kw):
+        if method == "DELETE" and "-old" not in path:
+            raise TimeoutError("timed out")
+        return d(method, path, *a, **kw)
+    monkeypatch.setattr(helper, "docker", slow)
+    monkeypatch.setattr(helper.time, "sleep", lambda s: None)
+    assert helper.replace(REF) == 0
+    assert state(d)["teddy-manager"] == ("new", True) and state(d)["teddy-manager-logs"] == ("new", True)

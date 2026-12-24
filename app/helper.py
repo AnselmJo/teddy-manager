@@ -261,11 +261,33 @@ def swap(old, image, ref, target):
         raise
 
 
+def attempt(method, path, **kw):
+    """Mit Wiederholung und ohne Abbruch: Auf einer langsamen SD-Karte braucht Docker schon mal länger als erlaubt."""
+    for wait in (2, 5, 10, 0):
+        try:
+            docker(method, path, **kw)
+            return True
+        except Exception as e:
+            print(f"{method} {path.split('?')[0]}: {e}", flush=True)
+            time.sleep(wait)
+    return False
+
+
 def back(name, oid, new):
-    if new:
-        docker("DELETE", f"/containers/{new}?force=1", ok=(204, 404))
-    docker("POST", f"/containers/{oid}/rename?name={name}")
-    docker("POST", f"/containers/{oid}/start")
+    """Jeder Schritt für sich: Was auch immer schiefgeht, am Ende wird der alte Container gestartet."""
+    if new and not attempt("DELETE", f"/containers/{new}?force=1", ok=(204, 404)):
+        attempt("POST", f"/containers/{new}/stop?t=5")
+        attempt("POST", f"/containers/{new}/rename?name={name}-failed")
+    if docker_name(oid) != name:
+        attempt("POST", f"/containers/{oid}/rename?name={name}")
+    attempt("POST", f"/containers/{oid}/start")
+
+
+def docker_name(cid):
+    try:
+        return docker("GET", f"/containers/{cid}/json")["Name"].lstrip("/")
+    except Exception:
+        return None
 
 
 def replace(ref):
@@ -275,8 +297,8 @@ def replace(ref):
         for c in ours(ref):
             if c["Image"] != target:
                 done.append(swap(c, docker("GET", f"/images/{c['Image']}/json"), ref, target))
-        for _, oid, _ in done:
-            docker("DELETE", f"/containers/{oid}?force=1", ok=(204, 404))
+        for _, oid, _ in done:          # die neuen laufen; ein Rest stört nicht und wird beim nächsten Update entfernt
+            attempt("DELETE", f"/containers/{oid}?force=1", ok=(204, 404))
         out = {"step": "done"}
     except Exception as e:
         for name, oid, new in reversed(done):       # alle oder keiner

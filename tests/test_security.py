@@ -1,6 +1,7 @@
 """Was fremde Webseiten, fremde Dateien und fremde Adressen hier nicht dürfen."""
 import io
 import os
+import shutil
 import sqlite3
 import subprocess
 
@@ -183,3 +184,11 @@ def test_pictures():
 def test_size_limits(client):
     assert client.post("/api/settings/kids", content=b"{}", headers={"content-length": "40000000"}).status_code == 413
     assert client.post("/api/media", content=b"", headers={"content-length": "5000000000"}).status_code == 413
+    assert client.post("/api/auth", content=iter([b"{}"])).status_code == 411          # ohne Größenangabe
+
+
+def test_backup_may_be_as_large_as_there_is_room(client, monkeypatch):
+    usage = shutil.disk_usage(".")
+    monkeypatch.setattr(main.shutil, "disk_usage", lambda p: usage._replace(free=100_000_000_000))
+    assert client.post("/api/restore", content=b"", headers={"content-length": "20000000000"}).status_code != 413
+    assert client.post("/api/restore", content=b"", headers={"content-length": "50000000000"}).status_code == 413

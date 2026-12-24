@@ -82,6 +82,11 @@ if docker ps -a --format '{{.Names}}' | grep -qx teddy-manager && ! [ -f "$DIR/d
     "Es gibt schon einen Container namens teddy-manager. Zum Aktualisieren in seinem Ordner: docker compose pull && docker compose up -d"
 fi
 
+if [ -f "$DIR/docker-compose.yml" ] && ! grep -q '^# Written by install.sh' "$DIR/docker-compose.yml"; then
+  die "$DIR/docker-compose.yml was not written by this script, so your data may be somewhere else. To update: docker compose pull && docker compose up -d in that folder. For a new installation choose another folder: sh install.sh -d <folder>" \
+    "$DIR/docker-compose.yml stammt nicht von diesem Skript, deine Daten liegen also womöglich woanders. Zum Aktualisieren in dem Ordner: docker compose pull && docker compose up -d. Für eine neue Installation einen anderen Ordner wählen: sh install.sh -d <Ordner>"
+fi
+
 # ---- free ports (the ones of an existing Teddy Manager count as free)
 taken() {
   docker ps --format '{{.Names}} {{.Ports}}' | grep -v '^teddy-manager ' | grep -q ":$1->" && return 0

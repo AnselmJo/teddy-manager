@@ -1,5 +1,6 @@
 """Deinstallation: Jede Figur bekommt zurück, was sie vorher hatte, und nichts Fremdes wird gelöscht."""
 import os
+import subprocess
 
 import pytest
 
@@ -65,3 +66,34 @@ def test_songs_stay_when_something_failed(cloud, monkeypatch):
         raise tc.TCError("nein")
     monkeypatch.setattr(tc, "content_set", refuse)
     assert uninstall.main(["--files"]) == 1 and os.path.isdir(config.TM_DIR)
+
+
+def test_a_build_that_was_still_running_changes_nothing():
+    db.set_setting(uninstall.FLAG, "1")
+    try:
+        with pytest.raises(tc.TCError):
+            tc.content_set(tc.uid_to_ruid(A), source="lib://x")
+    finally:
+        db.set_setting(uninstall.FLAG, None)
+
+
+STUB = """#!/bin/sh
+echo "$*" >>"$LOG"
+case "$*" in *State.Running*) echo true ;; *'eq .Type "volume"'*) echo data ;; esac
+"""
+
+
+@pytest.mark.parametrize("args,answers,deleted", [(["-a"], "y\\nn\\n", False), (["-a", "-y"], "", True), ([], "y\\ny\\n", True), (["-y"], "", False)])
+def test_script_deletes_songs_only_after_a_yes(tmp_path, args, answers, deleted):
+    root = os.path.dirname(os.path.dirname(__file__))
+    with open(os.path.join(root, "uninstall.sh"), encoding="utf-8") as f:
+        script = f.read().replace("</dev/tty", "")          # Antworten kommen hier über die Standardeingabe
+    (tmp_path / "uninstall.sh").write_text(script, encoding="utf-8")
+    for name in ("docker", "crontab"):
+        (tmp_path / name).write_text(STUB)
+        (tmp_path / name).chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "LOG": str(tmp_path / "log"), "LANG": "C"}
+    subprocess.run(["sh", str(tmp_path / "uninstall.sh"), *args], input=answers.replace("\\n", "\n"), text=True, env=env, capture_output=True, check=True, timeout=30)
+    log = (tmp_path / "log").read_text()
+    assert "app.uninstall" in log
+    assert ("app.uninstall --files" in log, "volume rm data" in log) == (deleted, deleted)

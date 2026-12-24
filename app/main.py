@@ -190,9 +190,12 @@ UPLOADS = ("/api/media", "/share", "/api/restore")
 
 
 def _too_big(request):
-    """Größe vor dem Einlesen prüfen: Dateien bis 4 GB und nur, wenn danach noch Platz bleibt, alles andere bis 30 MB."""
+    """Größe vor dem Einlesen prüfen: Dateien bis 4 GB und nur, wenn danach noch Platz bleibt, alles andere bis 30 MB.
+    Sicherungen dürfen so groß sein, wie Platz ist (Upload, Kopie und ausgepackte Dateien liegen kurz nebeneinander)."""
     n = request.headers.get("content-length", "0")
     n = int(n) if n.isdigit() else 0
+    if request.url.path == "/api/restore":
+        return n > 30_000_000 and n * 3 > shutil.disk_usage(config.LIB_DIR).free
     if request.url.path not in UPLOADS:
         return n > 30_000_000
     return n > 4_000_000_000 or (n > 30_000_000 and n * 2 > shutil.disk_usage(config.LIB_DIR).free)
@@ -215,6 +218,8 @@ async def _guard(request: Request, call_next):
         if kind == "host" and not p.startswith("/api/"):
             return HTMLResponse(security.host_page(value), status_code=403)
         return JSONResponse({"detail": f"Adresse nicht freigegeben: {value} (ALLOWED_HOSTS)"}, status_code=403)
+    if "transfer-encoding" in request.headers:      # ohne Größenangabe ließe sich der Speicher füllen; Browser geben sie immer an
+        return JSONResponse({"detail": "Größe der Anfrage fehlt."}, status_code=411)
     if _too_big(request):
         return JSONResponse({"detail": "Datei zu groß oder zu wenig Speicherplatz."}, status_code=413)
     if (p.startswith("/api/") or p == "/share") and p not in ("/api/health", "/api/auth", "/api/settings", "/api/import"):
@@ -1117,7 +1122,8 @@ def media_patch(mid: int, body: dict = Body(...)):
         stem, ext = os.path.splitext(os.path.basename(src))
         dst = media.unique_path(os.path.join(config.MEDIA_DIR, config.KINDS[fields["kind"]][2]), stem, ext)
         os.rename(src, dst)
-        fields["path"] = os.path.relpath(dst, config.LIB_DIR)
+        with db.tx() as c:          # Teile eines aufgeteilten Videos benutzen dieselbe Datei
+            c.execute("UPDATE media SET path=? WHERE path=?", (os.path.relpath(dst, config.LIB_DIR), m["path"]))
     if "cover_id" in body:
         need(body["cover_id"] is None or img_url(body["cover_id"]), "Bild?")
         fields["cover_id"] = body["cover_id"]
@@ -1927,7 +1933,7 @@ def purge():
             builder.remove_sidecar(p)
         with db.tx() as c:
             c.execute("DELETE FROM media WHERE id=?", (m["id"],))
-        log.info("Endgültig gelöscht: %s", m["title"])
+        log.info("Endgültig gelöscht: Titel %s", m["id"])
     for t in db.q("SELECT * FROM tonies WHERE deleted_at IS NOT NULL AND deleted_at < ? AND applied_key='deleted'",
                   (cutoff,)):
         with db.tx() as c:
@@ -1936,8 +1942,8 @@ def purge():
     for i in db.q("SELECT * FROM images WHERE deleted_at IS NOT NULL AND deleted_at < ?", (cutoff,)):
         with db.tx() as c:
             c.execute("DELETE FROM images WHERE id=?", (i["id"],))
-        p = os.path.join(config.IMG_DIR, i["file"])
-        if os.path.exists(p):
+        p = config.inside(config.IMG_DIR, i["file"])
+        if p and os.path.exists(p):
             os.remove(p)
     with db.tx() as c:
         c.execute("DELETE FROM stations WHERE deleted_at IS NOT NULL AND deleted_at < ?", (cutoff,))
@@ -1977,6 +1983,7 @@ def startup():
     setup_logging()
     for d in (config.MEDIA_DIR, config.BUILD_DIR, config.UNITS_DIR, config.TMP_DIR, config.IMG_DIR, config.YT_DIR):
         media.make_dir(d)
+    tempfile.tempdir = config.TMP_DIR       # große Uploads nicht im Container zwischenlagern, sondern dort, wo Platz geprüft wird
     old_norm = os.path.join(config.TM_DIR, "cache", "norm")   # Cache von v1.0
     if os.path.isdir(old_norm):
         shutil.rmtree(old_norm, ignore_errors=True)

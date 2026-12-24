@@ -33,12 +33,19 @@ if ! exists teddy-manager; then
   say "There is no container called teddy-manager." "Es gibt keinen Container namens teddy-manager."
 else
   [ -n "$YES$DRY" ] || ask "Remove Teddy Manager from this machine?" "Teddy Manager von diesem Gerät entfernen?" || exit 1
+  if [ -z "$YES$DRY" ]; then ALL=; fi         # what counts is the answer to the next question
   if [ -z "$YES$DRY" ] && ask "Delete your songs, pictures and playlists as well? This cannot be undone." \
     "Auch deine Lieder, Bilder und Playlists löschen? Das lässt sich nicht rückgängig machen."; then ALL=1; fi
 
   # ---- 1. TeddyCloud
   say "Restoring TeddyCloud …" "TeddyCloud wird zurückgesetzt …"
-  [ "$(docker inspect -f '{{.State.Running}}' teddy-manager)" = true ] || run docker start teddy-manager
+  if [ "$(docker inspect -f '{{.State.Running}}' teddy-manager)" != true ]; then
+    run docker start teddy-manager
+    i=0         # wait until it is up: while starting it would set up the tonies again
+    until [ -n "$DRY" ] || [ $i -ge 60 ] || docker exec teddy-manager python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=4)" 2>/dev/null; do
+      i=$((i + 1)); sleep 1
+    done
+  fi
   if ! docker exec teddy-manager python -m app.uninstall ${DRY:+--dry-run} ${ALL:+--files}; then
     say "TeddyCloud could not be restored completely (is it running?). Nothing has been removed yet." \
       "TeddyCloud ließ sich nicht vollständig zurücksetzen (läuft sie?). Entfernt wurde noch nichts."

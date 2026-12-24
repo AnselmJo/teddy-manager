@@ -105,7 +105,7 @@ def _unpack(path, password, folder):
         with tarfile.open(fileobj=_Reader(chunks), mode="r|") as tar:
             for ti in tar:
                 parts = ti.name.split("/")
-                if not ti.isreg() or ".." in parts or "." in parts:
+                if not ti.isreg() or ti.issparse() or ".." in parts or "." in parts:
                     raise ValueError("Die Sicherung enthält unerwartete Dateien.")
                 if ti.name == "manifest.json":
                     manifest = json.loads(tar.extractfile(ti).read(100_000))

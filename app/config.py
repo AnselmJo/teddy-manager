@@ -73,11 +73,18 @@ KINDS = {
 def media_abs(path):
     """media.path ist relativ zur Library. Eigene Dateien liegen unter TM_SUB, übernommene TAFs bleiben,
     wo sie sind (werden nur gelesen, nie verändert oder gelöscht)."""
-    return os.path.join(LIB_DIR, path)
+    return inside(LIB_DIR, path) or os.path.join(LIB_DIR, ".invalid")
+
+
+def inside(folder, path):
+    """Voller Pfad, oder None, wenn er aus dem Ordner herausführt (z. B. mit „..“ aus einer fremden Sicherung)."""
+    folder = os.path.normpath(folder)
+    full = os.path.normpath(os.path.join(folder, path))
+    return full if full.startswith(folder + os.sep) else None
 
 
 def media_owned(path):
-    return path.startswith(TM_SUB + "/")
+    return path.startswith(TM_SUB + "/") and inside(os.path.join(LIB_DIR, TM_SUB), path[len(TM_SUB) + 1:]) is not None
 
 
 AUDIO_EXT = {".opus", ".ogg", ".oga", ".mp3", ".m4a", ".m4b", ".aac", ".flac", ".wav", ".taf", ".webm", ".mp4"}

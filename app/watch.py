@@ -3,6 +3,7 @@
 Jede Minute wird geprüft. Gemeldet wird ein Problem erst, wenn es eine Weile besteht (ein Neustart von TeddyCloud ist keins),
 dann einmal, und noch einmal, wenn es vorbei ist.
 """
+import ipaddress
 import json
 import logging
 import os
@@ -13,7 +14,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from . import boxlog, builder, compat, config, db, security, tc, tls
+from . import boxlog, builder, compat, config, db, media, security, tc, tls
 
 log = logging.getLogger("watch")
 VERSION = {"app": ""}
@@ -183,11 +184,25 @@ def metrics():
     return "\n".join(out) + "\n"
 
 
+def _ipv6(m):
+    try:
+        ipaddress.IPv6Address(m.group(0).split("%")[0])
+        return "<ip>"
+    except ValueError:
+        return m.group(0)           # Uhrzeit oder Ähnliches
+
+
 def redact(text, names=()):
     """Was in einem öffentlichen Fehlerbericht nichts zu suchen hat: Adressen, Kennungen, Namen."""
     text = re.sub(r"\b[\w.+-]+@[\w-]+\.[\w.]+\b", "<mail>", text)
     text = re.sub(r"(https?://)[^\s/\"')]+(/[^\s\"')]*)?", lambda m: m.group(1) + "<address>" + ("/…" if m.group(2) and m.group(2) != "/" else ""), text)
     text = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "<ip>", text)
+    text = re.sub(r"(?<![\w:.])[0-9A-Fa-f:]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*(?:%\w+)?", _ipv6, text)
+    text = re.sub(r"\b[\w-]+(?:\.[\w-]+)*\.(?:local|lan|home|box|internal|intranet|arpa|localdomain)\b", "<host>", text)
+    text = re.sub(r"(Anfrage abgelehnt \(\w+) [^)]*\)", r"\1 <host>)", text)
+    text = re.sub(rf"({re.escape(config.TM_SUB)}/\w+/)[^\s\"'),]+", r"\1…", text)       # Dateinamen enthalten den Namen des Tonies
+    text = re.sub(r"\b[0-9a-f]{4}-[\w.-]+\.taf\b", "….taf", text)
+    text = re.sub(r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b|\b[0-9A-Fa-f]{12}\b", "<box>", text)
     text = re.sub(r"\b(E0[0-9A-F]{2})[0-9A-F]{8}([0-9A-F]{4})\b", r"\1…\2", text)
     text = re.sub(r"\b([0-9a-f]{4})[0-9a-f]{8}([0-9a-f]{2}e0|[0-9a-f]{4})\b", r"\1…\2", text)
     for n in sorted((n for n in names if len(n) > 2), key=len, reverse=True):
@@ -199,6 +214,8 @@ def report(checks):
     """Text für einen Fehlerbericht auf GitHub."""
     names = {r["n"] for sql in ("SELECT name n FROM tonies", "SELECT title n FROM media", "SELECT artist n FROM media", "SELECT title n FROM podcasts",
                                 "SELECT name n FROM stations", "SELECT orig_name n FROM media") for r in db.q(sql) if r["n"]}
+    names |= {media.slugify(n, 80) for n in names} - {"titel"}
+    names |= {db.get_setting("tc_user") or "", *(r["value"] for r in db.q("SELECT value FROM settings WHERE key LIKE 'box_name_%'"))}
     c = compat.status()
     head = {"Teddy Manager": VERSION["app"], "TeddyCloud": tc.STATE["version"] or tc.STATE["error"] or "–", "Python": platform.python_version(),
             "System": f"{platform.system()} {platform.release()} {platform.machine()}", "Encoder": f"{c['encoder']} {c['encoder_error']}".strip(),

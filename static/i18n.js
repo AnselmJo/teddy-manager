@@ -437,6 +437,7 @@ const SERVER_EN = [
   [/^Adresse nicht freigegeben: (.*) \(ALLOWED_HOSTS\)/, "This address is not allowed yet: $1 (see ALLOWED_HOSTS in the README)"],
   [/^Adresse nicht erlaubt\./, "This address is not allowed."], [/^Antwort zu groß\./, "The answer is too large."],
   [/^Folge zu groß\./, "The episode is too large."],
+  [/^Größe der Anfrage fehlt\./, "The request does not say how large it is."],
   [/^Datei zu groß oder zu wenig Speicherplatz\./, "The file is too large or there is not enough free space."],
   [/^Neue Adresse: bitte den Schlüssel noch einmal eingeben\./, "New address: please enter the key again."],
   [/Neuer Versuch folgt automatisch\./, "Trying again automatically."], [/Neuer Versuch in (\d+) min/, "Trying again in $1 min"],

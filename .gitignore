@@ -5,3 +5,4 @@ __pycache__/
 LOCAL.md
 .DS_Store
 .pytest_cache/
+.coverage*
