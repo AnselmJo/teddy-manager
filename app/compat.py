@@ -11,6 +11,8 @@ import logging
 import threading
 import time
 
+import httpx
+
 from . import db, taf, tc, transfer
 
 log = logging.getLogger("compat")
@@ -87,10 +89,10 @@ def encoder():
     return "fallback" if failed and failed["n"] >= 2 and failed["version"] == tc.STATE["version"] else "teddycloud"
 
 
-def _failed(error):
+def _failed(error, crashed=False):
     old = json.loads(db.get_setting("encoder_failed") or "null") or {}
     version = tc.STATE["version"]
-    n = old.get("n", 0) + 1 if old.get("version") == version else 1
+    n = 2 if crashed else old.get("n", 0) + 1 if old.get("version") == version else 1
     db.set_setting("encoder_failed", json.dumps({"version": version, "n": n, "error": str(error)[:200]}))
 
 
@@ -101,6 +103,7 @@ def encoder_ok():
 def encode(sources, target, seconds, valid):
     """Kodieren und prüfen. Klappt es über TeddyCloud nicht, dann selbst. valid(): Ergebnis brauchbar?"""
     if encoder() == "teddycloud" and transfer.shared():     # ohne geteilten Ordner kommt TeddyCloud nicht an die Lieder
+        crashed = False
         try:
             tc.encode(sources, target, timeout=180 + seconds / 3)
             if valid():
@@ -110,10 +113,12 @@ def encode(sources, target, seconds, valid):
             raise
         except tc.TCError as e:
             error = e
+            # Verbindung mittendrin weg: TeddyCloud ist wohl abgestürzt (0.7.1 kann das) – kein zweites Mal, sonst bricht auf den Boxen alles ab
+            crashed = isinstance(e.__cause__, (httpx.RemoteProtocolError, httpx.ReadError))
         log.warning("TeddyCloud konnte nicht kodieren (%s) – der Teddy Manager macht es selbst", error)
         taf.encode(sources, target)
         if valid():                 # erst jetzt ist klar, dass es nicht an den Dateien lag
-            _failed(error)
+            _failed(error, crashed)
             return "fallback"
     else:
         taf.encode(sources, target)

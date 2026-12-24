@@ -95,18 +95,19 @@ def test_deleting_restores_what_was_there_before(cloud, monkeypatch):
         assert builder.before_us(ruid) == {"source": "", "tonie_model": ""}
 
 
-def test_own_encoder_steps_in(cloud, monkeypatch):
+@pytest.mark.parametrize("why, tries", [(None, 2), (httpx.RemoteProtocolError("abgestürzt"), 1)])
+def test_own_encoder_steps_in(cloud, monkeypatch, why, tries):
     done = []
 
     def broken(*a, **k):
         done.append("teddycloud")
-        raise tc.TCError("TeddyCloud nicht erreichbar (ReadError: )")
+        raise tc.TCError("geht nicht") from why
     monkeypatch.setattr(tc, "encode", broken)
     monkeypatch.setitem(compat.transfer.STATE, "library", True)
     monkeypatch.setattr(compat.taf, "encode", lambda *a: done.append("own"))
     for _ in range(3):
         compat.encode(["a"], "b", 1, lambda: True)
-    assert done == ["teddycloud", "own", "teddycloud", "own", "own"]    # nach zwei Fehlern nicht mehr abstürzen lassen
+    assert done == ["teddycloud", "own"] * tries + ["own"] * (3 - tries)    # nach zwei Fehlern oder einem Absturz nicht noch einmal
     tc.STATE["version"] = "v0.7.2"
     assert compat.encoder() == "teddycloud"                             # neue Version, neuer Versuch
 

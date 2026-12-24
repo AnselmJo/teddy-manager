@@ -528,13 +528,22 @@ def on_ping(cb):
     _pings.append(cb)
 
 
-def _monitor():
+def connect():
+    """Erreichbar? Sonst dort suchen, wo TeddyCloud sein könnte."""
+    return ping() or (find() and ping())
+
+
+def use_saved():
+    """Die in der App eingetragene Adresse gilt, außer die Compose-Datei gibt eine vor."""
     if db.get_setting("tc_url") and not config.TC_URL_FIXED:
         _set(db.get_setting("tc_url"))
+
+
+def _monitor():
+    use_saved()
     while True:
         try:
-            if not ping() and find():
-                ping()
+            connect()
             for cb in list(_pings):
                 cb()
         except Exception:

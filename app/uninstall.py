@@ -19,7 +19,8 @@ def main(argv):
     dry, files = "--dry-run" in argv, "--files" in argv
     do = (lambda text: print("would " + text)) if dry else (lambda text: print(text))
     failed = 0
-    if not tc.ping() or tc.STATE["auth"]:
+    tc.use_saved()              # läuft als eigener Prozess, der die Adresse noch nicht kennt
+    if not tc.connect() or tc.STATE["auth"]:
         print("TeddyCloud is not reachable:", tc.STATE["error"] or "login needed")
         return 2
     if not dry:

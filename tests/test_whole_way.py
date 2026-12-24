@@ -37,17 +37,21 @@ def world(request, tmp_path_factory):
     mp.setattr(config, "LIB_DIR", str(lib))             # der Encoder der Nachbildung arbeitet in ihrer Bibliothek
     mp.setattr(config, "UNITS_DIR", str(base / "units"))
     (base / "units").mkdir()
-    port = free_port()
+    port, url = free_port(), cloud.start()
     env = {k: v for k, v in os.environ.items() if k not in ("LIB_DIR", "IMG_DIR", "TC_CONFIG_DIR")}
-    env |= {"DATA_DIR": str(base / "data"), "PLUGIN_DIR": str(base / "plugins"), "TC_URL": cloud.start(), "HOST": "127.0.0.1", "HTTP_PORT": str(port),
+    env |= {"DATA_DIR": str(base / "data"), "PLUGIN_DIR": str(base / "plugins"), "TC_URL": url, "HOST": "127.0.0.1", "HTTP_PORT": str(port),
             "HTTPS_PORT_INTERNAL": "0", "UPDATE_REPO": "", "DEBOUNCE_S": "1"}
     if shared:
         env |= {"LIB_DIR": str(lib), "IMG_DIR": str(img / "teddy-manager"), "TC_CONFIG_DIR": str(base)}
+    else:                       # Adresse nicht vorgegeben, sondern in der App eingetragen
+        env["TC_URL"] = ""
     p = subprocess.Popen([sys.executable, "-m", "app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     c = httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=30)
     end = time.time() + 20
     while time.time() < end:
         try:
+            if not shared and c.post("/api/teddycloud/address", json={"url": url}).status_code == 200:
+                break
             if c.get("/api/health", params={"tc": 1}).json().get("tc_ok"):
                 break
         except httpx.HTTPError:
