@@ -8,7 +8,7 @@ REG=localhost:5055; REF=$REG/test/teddy-manager:latest
 if docker container inspect teddy-manager >/dev/null 2>&1; then echo "There already is a container called teddy-manager."; exit 1; fi
 ok() { echo "ok    $1"; }
 fail() { echo "FAIL  $1"; docker logs --tail 30 teddy-manager 2>&1 || true; docker logs --tail 5 teddy-manager-update 2>&1 || true; exit 1; }
-finish() { docker rm -f tm-test-registry >/dev/null 2>&1 || true; docker image rm "$REF" "$REF-next" >/dev/null 2>&1 || true; }
+finish() { docker rm -fv tm-test-registry >/dev/null 2>&1 || true; docker image rm "$REF" "$REF-next" >/dev/null 2>&1 || true; }
 trap finish EXIT
 ask() { docker exec teddy-manager python -c "import sys, urllib.request as u; print(u.urlopen(u.Request('http://127.0.0.1:8000' + sys.argv[2], method=sys.argv[1]), timeout=20).read().decode())" "$@"; }
 version() { ask GET /api/health 2>/dev/null | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p'; }
