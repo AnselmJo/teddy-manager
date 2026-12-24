@@ -37,14 +37,14 @@ BEFORE=$(settings teddy-manager)$(settings teddy-manager-logs)
 ask POST /api/update >/dev/null
 i=0; until [ "$(version)" = 99.0.0 ]; do i=$((i + 1)); [ $i -lt 60 ] || fail "update"; sleep 1; done
 ok "updated from the app"
-i=0; until [ "$(step)" = done ]; do i=$((i + 1)); [ $i -lt 60 ] || fail "both containers updated"; sleep 1; done
+i=0; until [ "$(step)" = "done" ]; do i=$((i + 1)); [ $i -lt 60 ] || fail "both containers updated"; sleep 1; done
 [ "$(docker inspect -f '{{.Image}}' teddy-manager)" = "$(docker inspect -f '{{.Image}}' teddy-manager-logs)" ] && ok "both containers updated" || fail "both containers updated"
 [ "$BEFORE" = "$(settings teddy-manager)$(settings teddy-manager-logs)" ] && ok "same settings as before" || fail "same settings as before"
 (cd teddy-manager && docker compose up -d 2>&1 | grep -qi recreat) && fail "compose sees no difference" || ok "compose sees no difference"
 
 build 'CMD ["python", "-c", "raise SystemExit(3)"]'
 sleep 1; ask POST /api/update >/dev/null
-i=0; until [ "$(step)" = error ]; do i=$((i + 1)); [ $i -lt 90 ] || fail "broken version is noticed"; sleep 1; done
+i=0; until [ "$(step)" = "error" ]; do i=$((i + 1)); [ $i -lt 90 ] || fail "broken version is noticed"; sleep 1; done
 ok "broken version is noticed"
 i=0; until [ "$(version)" = 99.0.0 ]; do i=$((i + 1)); [ $i -lt 30 ] || fail "previous version runs again"; sleep 1; done
 ok "previous version runs again"
