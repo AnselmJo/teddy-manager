@@ -47,6 +47,9 @@ def main():
     h = c.get("/api/health", params={"tc": 1}).json()
     print("Teddy Manager", h["version"], "- TeddyCloud", h.get("tc_version"))
     check("TeddyCloud reachable", h.get("tc_ok"), h)
+    s = c.get("/api/setup", params={"fresh": 1}).json()
+    check("setup check", s["ok"], s)
+    check("other websites are refused", c.post("/api/sync", headers={"origin": "http://evil.example"}).status_code == 403)
 
     with tempfile.TemporaryDirectory() as d:
         files = [("files", (p.name, p.read_bytes(), "audio/mpeg")) for p in songs(d)]

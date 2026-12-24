@@ -62,7 +62,7 @@ def test_server_messages_are_translated():
 
 
 # gleich in beiden Sprachen
-SAME = {"0–100 %", "5–180 min", "OK", "TAF (7)", "Album?", "Box?", "Name/URL?", "Name?", "Tonie?", "UID?", "URL: http(s)://…", "Video-ID?",
+SAME = {"7 GB", "HTTP 7", "0–100 %", "5–180 min", "OK", "TAF (7)", "Album?", "Box?", "Name/URL?", "Name?", "Tonie?", "UID?", "URL: http(s)://…", "Video-ID?",
         "TeddyCloud 7 7 -> HTTP 77", "TeddyCloud GET /api/getTagInfo -> HTTP 77"}
 
 

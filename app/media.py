@@ -177,13 +177,19 @@ class OggView:
             os.remove(self.tmp)
 
 
+# Nur echte Tonformate und nur die Datei selbst: Eine „MP3“, die in Wahrheit eine Wiedergabeliste ist, könnte ffmpeg sonst
+# andere Dateien oder Adressen öffnen lassen.
+SAFE_INPUT = ["-protocol_whitelist", "file,pipe,fd",
+              "-format_whitelist", "mp3,ogg,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,wav,w64,flac,aac,aiff,asf,ac3,eac3,caf,amr"]
+
+
 def open_input(path):
     """-> (ffmpeg-Eingabeargumente, stdin-Datei|None). TAF wird ohne Kopie per Pipe ab 0x1000 gelesen."""
     if is_taf(path):
         f = open(path, "rb")
         f.seek(config.TAF_HEADER)
         return ["-f", "ogg", "-i", "pipe:0"], f
-    return ["-i", path], None
+    return [*SAFE_INPUT, "-i", path], None
 
 
 # ------------------------------------------------------------------ Metadaten
@@ -191,7 +197,7 @@ def open_input(path):
 def probe(path):
     with OggView(path) as p:
         out = _run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams",
-                    "-show_chapters", p], timeout=120)
+                    "-show_chapters", *SAFE_INPUT, p], timeout=120)
     return json.loads(out)
 
 
@@ -269,7 +275,7 @@ def extract_cover(path, info, tags):
         vids = [s for s in info.get("streams", []) if s.get("codec_type") == "video"]
         if vids:
             with OggView(path) as p:
-                return _run(["ffmpeg", "-nostdin", "-v", "error", "-i", p, "-an", "-map", f"0:{vids[0]['index']}",
+                return _run(["ffmpeg", "-nostdin", "-v", "error", *SAFE_INPUT, "-i", p, "-an", "-map", f"0:{vids[0]['index']}",
                              "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"], timeout=60) or None
     except Exception as e:  # Cover ist optional
         log.warning("Cover aus %s nicht lesbar: %s", path, e)
@@ -278,9 +284,15 @@ def extract_cover(path, info, tags):
 
 # ------------------------------------------------------------------ Bilder
 
+IMAGE_FORMATS = ("JPEG", "PNG", "WEBP", "GIF", "BMP", "AVIF")
+
+
 def store_image(raw, source, label=""):
     """Bild quadratisch zuschneiden, auf 512 px verkleinern, als WebP ablegen. -> images.id"""
-    img = Image.open(io.BytesIO(raw))
+    img = Image.open(io.BytesIO(raw), formats=IMAGE_FORMATS)
+    img.draft("RGB", (1024, 1024))        # große JPEG-Fotos gleich verkleinert einlesen
+    if img.width * img.height > 60_000_000:
+        raise ValueError("Bild zu groß.")
     img = ImageOps.exif_transpose(img)
     img = img.convert("RGBA") if img.mode in ("P", "LA", "RGBA") else img.convert("RGB")
     side = min(img.size)
@@ -453,7 +465,8 @@ def preview(media_row, start, end, cuts):
 def check_stream(url):
     """Liest ein paar Sekunden aus dem Stream. -> (ok, meldung)"""
     try:
-        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-rw_timeout", "8000000", "-i", url, "-t", "3",
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-rw_timeout", "8000000",
+                        "-protocol_whitelist", "http,https,tcp,tls,crypto,httpproxy", "-i", url, "-t", "3",
                         "-f", "null", "-"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=25, check=True)
         return True, "OK"
     except subprocess.TimeoutExpired:

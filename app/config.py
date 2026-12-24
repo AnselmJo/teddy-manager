@@ -21,6 +21,8 @@ def color_hex(color):
 TC_URL = os.environ.get("TC_URL", "http://teddycloud:80")
 # Adresse, unter der das Handy den Manager per HTTP erreicht (für die HTTP-Shortcuts-Konfiguration)
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
+# TeddyClouds Weboberfläche für den Link in den Einstellungen; leer = https://<diese Adresse>:8443
+TC_WEB_URL = os.environ.get("TC_WEB_URL", "").rstrip("/")
 # Docker-Log-API für TeddyCloud (über docker-socket-proxy, nur lesend); leer = „Zuletzt aufgelegt“ aus
 TC_LOG_URL = os.environ.get("TC_LOG_URL", "")
 

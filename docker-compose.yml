@@ -10,6 +10,7 @@ services:
     environment:
       TC_URL: ${TC_URL:-http://teddycloud:80}     # TeddyCloud-Web-API (HTTP) im gemeinsamen Docker-Netz
       PUBLIC_URL: ${PUBLIC_URL:-}                # z. B. http://192.168.1.10:8090 (für die HTTP-Shortcuts-Datei)
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}           # nur für eine eigene Domain, z. B. teddy.example.com
       TZ: ${TZ:-Europe/Berlin}
       TM_FOLDER: ${TM_FOLDER:-_teddy-manager}       # eigener Ordner in TeddyClouds library/
       IMG_FOLDER: ${IMG_FOLDER:-teddy-manager}      # eigener Ordner in TeddyClouds custom_img/
@@ -28,20 +29,29 @@ services:
       - ${TEDDYCLOUD_DATA:-../teddycloud/data}/custom_img:/custom_img  # schreibt nur nach custom_img/teddy-manager/
       - ${TEDDYCLOUD_DATA:-../teddycloud/data}/config:/tc-config:ro    # tonies.json lesen
     networks: [teddycloud, logs]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]        # zum Schreiben in Ordner, die TeddyClouds Benutzer gehören
     restart: unless-stopped
     logging:
       driver: local
       options: {max-size: "5m", max-file: "3"}
 
-  # Nur lesender Zugriff auf Container-Logs (für „Zuletzt aufgelegt“). Erreichbar ausschließlich im internen Netz „logs“.
+  # Gibt nur die Log-Zeilen des TeddyCloud-Containers heraus (für „Zuletzt aufgelegt“), sonst nichts aus Docker.
+  # Erreichbar ausschließlich im internen Netz „logs“.
   teddy-manager-logs:
     container_name: teddy-manager-logs
-    image: tecnativa/docker-socket-proxy:0.3.0
+    build: .
+    image: ${IMAGE:-teddy-manager:latest}
+    command: ["python", "-m", "app.logproxy"]
     environment:
-      CONTAINERS: 1     # GET /containers/... (inkl. Logs) erlaubt
-      POST: 0           # keine schreibenden Aufrufe
+      TEDDYCLOUD_CONTAINER: ${TEDDYCLOUD_CONTAINER:-teddycloud}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck: {disable: true}
+    depends_on: [teddy-manager]
     networks: [logs]
     restart: unless-stopped
     logging:

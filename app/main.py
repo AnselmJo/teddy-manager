@@ -14,14 +14,15 @@ import subprocess
 import tempfile
 import threading
 import time
+from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import boxlog, boxplan, builder, categories, config, db, duplicates, media, podcasts, tc, toniesjson, youtube
+from . import boxlog, boxplan, builder, categories, config, db, duplicates, media, podcasts, security, setup, tc, toniesjson, youtube
 from .builder import worker
 
 VERSION = open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "VERSION")).read().strip()
@@ -44,7 +45,13 @@ def setup_logging():
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-app = FastAPI(title="Teddy Manager", docs_url=None, redoc_url=None)
+@asynccontextmanager
+async def lifespan(_app):
+    await run_in_threadpool(startup)
+    yield
+
+
+app = FastAPI(title="Teddy Manager", docs_url=None, redoc_url=None, lifespan=lifespan)
 
 
 @app.exception_handler(tc.TCError)
@@ -168,12 +175,42 @@ def _pin_token():
     return hmac.new(_secret().encode(), ph.encode(), hashlib.sha256).hexdigest() if ph else None
 
 
+UPLOADS = ("/api/media", "/share")
+
+
+def _too_big(request):
+    """Größe vor dem Einlesen prüfen: Dateien bis 4 GB und nur, wenn danach noch Platz bleibt, alles andere bis 30 MB."""
+    n = request.headers.get("content-length", "0")
+    n = int(n) if n.isdigit() else 0
+    if request.url.path not in UPLOADS:
+        return n > 30_000_000
+    return n > 4_000_000_000 or (n > 30_000_000 and n * 2 > shutil.disk_usage(config.LIB_DIR).free)
+
+
 @app.middleware("http")
-async def pin_guard(request: Request, call_next):
+async def guard(request: Request, call_next):
+    resp = await _guard(request, call_next)
+    for k, v in security.headers(request).items():
+        resp.headers.setdefault(k, v)
+    return resp
+
+
+async def _guard(request: Request, call_next):
     p = request.url.path
-    if p.startswith("/api/") and p not in ("/api/health", "/api/auth", "/api/settings", "/api/import"):
+    refused = security.refusal(request) if p != "/api/health" else None
+    if refused:
+        kind, value = refused
+        log.warning("Anfrage abgelehnt (%s %s): %s", kind, value, p)
+        if kind == "host" and not p.startswith("/api/"):
+            return HTMLResponse(security.host_page(value), status_code=403)
+        return JSONResponse({"detail": f"Adresse nicht freigegeben: {value} (ALLOWED_HOSTS)"}, status_code=403)
+    if _too_big(request):
+        return JSONResponse({"detail": "Datei zu groß oder zu wenig Speicherplatz."}, status_code=413)
+    if (p.startswith("/api/") or p == "/share") and p not in ("/api/health", "/api/auth", "/api/settings", "/api/import"):
         token = _pin_token()
-        if token and not hmac.compare_digest(request.cookies.get("tm_auth", ""), token):
+        if token and not hmac.compare_digest(request.cookies.get("tm_auth", "").encode(), token.encode()):
+            if p == "/share":
+                return RedirectResponse("/", status_code=303)      # die Oberfläche fragt nach der PIN
             return JSONResponse({"detail": "PIN"}, status_code=401)
     resp = await call_next(request)
     if p.startswith("/api/"):   # Zustand der TeddyCloud-Verbindung für die Warnleiste in der App
@@ -185,15 +222,16 @@ async def pin_guard(request: Request, call_next):
     return resp
 
 
-def _auth_cookie(r):
-    r.set_cookie("tm_auth", _pin_token(), max_age=365 * 86400, samesite="lax", httponly=True)
+def _auth_cookie(r, request):
+    r.set_cookie("tm_auth", _pin_token(), max_age=365 * 86400, samesite="lax", httponly=True,
+                 secure=request.url.scheme == "https")
 
 
 _pin_fails = {"n": 0, "until": 0.0}      # 4 Ziffern sind schnell durchprobiert -> nach 5 Fehlversuchen warten
 
 
 @app.post("/api/auth")
-def auth(body: dict = Body(...)):
+def auth(request: Request, body: dict = Body(...)):
     ph = db.get_setting("pin_hash")
     pin = str(body.get("pin", ""))
     wait = _pin_fails["until"] - time.monotonic()
@@ -206,7 +244,7 @@ def auth(body: dict = Body(...)):
     _pin_fails["n"] = 0
     r = JSONResponse({"ok": True})
     if ph:
-        _auth_cookie(r)
+        _auth_cookie(r, request)
     return r
 
 
@@ -277,8 +315,16 @@ def settings_get():
     return {"pin_set": bool(db.get_setting("pin_hash")), "term": config.TERM, "term_plural": config.TERM_PLURAL,
             "version": VERSION, "teddycloud": ver is not None, "tc_version": ver, "tc_tested": TESTED_TC,
             "tc": tc_status(),
-            "busy": worker.busy(), "lang": db.get_setting("lang"), "usage": usage, "free": free,
+            "tc_web": config.TC_WEB_URL, "busy": worker.busy(), "lang": db.get_setting("lang"), "usage": usage, "free": free,
             "kids": db.get_setting("kids") == "1", "boxlog": boxlog.status()}
+
+
+@app.get("/api/setup")
+def setup_check(fresh: int = 0):
+    """Einrichtung prüfen (Verbindung, gemeinsame Ordner, Kodieren) – für den ersten Start und „TeddyCloud“ in den Einstellungen."""
+    checks = setup.check(0 if fresh else 60)
+    return {"checks": checks, "ok": all(c["ok"] for c in checks if c["key"] not in ("figures", "space")),
+            "songs": db.q1("SELECT COUNT(*) n FROM media WHERE deleted_at IS NULL")["n"], "pin_set": bool(db.get_setting("pin_hash"))}
 
 
 @app.post("/api/settings/kids")
@@ -324,7 +370,7 @@ def settings_lang(body: dict = Body(...)):
 
 
 @app.post("/api/settings/pin")
-def settings_pin(body: dict = Body(...)):
+def settings_pin(request: Request, body: dict = Body(...)):
     pin = str(body.get("pin") or "")
     if not pin:
         db.set_setting("pin_hash", None)
@@ -332,13 +378,14 @@ def settings_pin(body: dict = Body(...)):
     need(re.fullmatch(r"\d{4}", pin), "PIN: 4 Ziffern")
     db.set_setting("pin_hash", hashlib.sha256((_secret() + pin).encode()).hexdigest())
     r = JSONResponse({"ok": True})
-    _auth_cookie(r)
+    _auth_cookie(r, request)
     return r
 
 
 @app.get("/api/backup")
 def backup_download():
-    path = db.backup()
+    """Sicherung zum Herunterladen – ohne PIN, Passwort und Schlüssel (die Datei landet oft in Downloads oder einer Cloud)."""
+    path = db.export(os.path.join(config.DATA_DIR, "export.sqlite"))
     return FileResponse(path, filename=f"teddy-manager-{time.strftime('%Y-%m-%d')}.sqlite",
                         media_type="application/octet-stream")
 
@@ -802,7 +849,9 @@ def _ingest(tmp_path, orig_name, kind, sha, album, album_pos):
         log.warning("Upload %s abgelehnt: %s", orig_name, e)
         return "fehler", None, str(e) if isinstance(e, ValueError) else "Datei nicht lesbar."
     meta["title"] = youtube.clean_title(meta["title"])   # gleiche Titelregeln wie beim Link-Import
-    ext = os.path.splitext(orig_name)[1].lower() or ".audio"
+    ext = os.path.splitext(orig_name)[1].lower()
+    if ext not in config.AUDIO_EXT:
+        ext = ".audio"
     if media.is_taf(tmp_path):
         ext = ".taf"
     if not album and kind == "geschichte" and meta["album"]:
@@ -944,6 +993,9 @@ def categories_ai(body: dict = Body(...)):
     """KI-Anbindung speichern. Leere Adresse = aus. Der Schlüssel wird nie zurückgegeben."""
     url = str(body.get("url") or "").strip()
     need(not url or re.match(r"^https?://", url), "Adresse muss mit http:// oder https:// beginnen")
+    old = categories.ai_config()
+    need("key" in body or not old["key"] or not url or security.hostname(url) == security.hostname(old["url"]),
+         "Neue Adresse: bitte den Schlüssel noch einmal eingeben.")      # sonst ginge der alte an einen fremden Dienst
     db.set_setting("ai_url", url or None)
     db.set_setting("ai_model", str(body.get("model") or "").strip() or None)
     if "key" in body:
@@ -1258,8 +1310,8 @@ def media_original(mid: int):
         return StreamingResponse(body(), media_type="audio/ogg",
                                  headers={"Content-Length": str(os.path.getsize(path) - config.TAF_HEADER)})
     mime = {".opus": "audio/ogg", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".m4a": "audio/mp4",
-            ".m4b": "audio/mp4", ".webm": "audio/webm"}.get(os.path.splitext(path)[1].lower()) or mimetypes.guess_type(path)[0]
-    return FileResponse(path, media_type=mime or "application/octet-stream")
+            ".m4b": "audio/mp4", ".webm": "audio/webm"}.get(os.path.splitext(path)[1].lower()) or mimetypes.guess_type(path)[0] or ""
+    return FileResponse(path, media_type=mime if mime.startswith(("audio/", "video/")) else "application/octet-stream")
 
 
 # ---------------------------------------------------------------- Import per Link (YouTube)
@@ -1269,7 +1321,7 @@ async def import_link(request: Request):
     """Für „HTTP Shortcuts“: Body = geteilter Text (oder JSON {"text": …}), Header X-Teddy-Token (alt: X-Tonie-Token).
     Antwortet immer mit einer kurzen Klartextzeile (wird am Handy als Toast angezeigt)."""
     given = request.headers.get("x-teddy-token") or request.headers.get("x-tonie-token") or ""   # alter Name bleibt gültig
-    if not hmac.compare_digest(given, youtube.token()):
+    if not hmac.compare_digest(given.encode(), youtube.token().encode()):
         return PlainTextResponse("Fehler: Token ungültig – Shortcut neu einrichten", status_code=200)
     raw = (await request.body()).decode("utf-8", "replace")
     text = raw
@@ -1510,11 +1562,10 @@ def import_cookies_delete():
 
 
 @app.post("/api/import/update")
-def import_update(body: dict = Body(default={})):
-    """yt-dlp jetzt aktualisieren. Optional "spec" (Paketliste) – z. B. zum Testen des Rückfalls."""
-    spec = body.get("spec")
-    need(spec is None or (isinstance(spec, list) and all(isinstance(x, str) for x in spec)), "spec?")
-    threading.Thread(target=youtube.update, kwargs={"spec": spec, "reason": "manuell"}, daemon=True).start()
+def import_update():
+    """yt-dlp jetzt aktualisieren (immer die fest eingetragenen Pakete)."""
+    need(youtube.enabled(), "Import ist ausgeschaltet.")
+    threading.Thread(target=youtube.update, kwargs={"reason": "manuell"}, daemon=True).start()
     return {"ok": True}
 
 
@@ -1527,7 +1578,7 @@ def import_rollback():
 @app.get("/api/import/shortcut.json")
 def import_shortcut(request: Request):
     """Fertige Konfiguration für die Android-App „HTTP Shortcuts“ (Import aus Datei oder URL)."""
-    base = config.PUBLIC_URL or f"http://{request.url.hostname}:8090"
+    base = config.PUBLIC_URL or (f"http://{request.headers['host']}" if request.url.scheme == "http" else f"http://{request.url.hostname}:8090")
     return JSONResponse(youtube.shortcut_config(base),
                         headers={"Content-Disposition": 'attachment; filename="zum-tonie.json"'})
 
@@ -1628,8 +1679,9 @@ def _cover_from(url, label):
 @app.post("/api/sources/import")
 def sources_import(body: dict = Body(...)):
     rel = os.path.normpath(str(body.get("path", "")))
-    need(not rel.startswith("..") and rel.lower().endswith(".taf") and os.path.exists(os.path.join(config.LIB_DIR, rel)),
-         "Datei?")
+    root = os.path.realpath(config.LIB_DIR)
+    full = os.path.realpath(os.path.join(root, rel))
+    need(not os.path.isabs(rel) and full.startswith(root + os.sep) and rel.lower().endswith(".taf") and os.path.isfile(full), "Datei?")
     kind = body.get("kind", "geschichte")
     need(kind in config.KINDS, "kind?")
     info = _source_info(rel, _tag_titles().get(rel))
@@ -1682,9 +1734,9 @@ def podcasts_list():
 
 
 @app.get("/api/podcasts/search")
-def podcasts_search(q: str):
+def podcasts_search(q: str, country: str = "US"):
     try:
-        return {"results": podcasts.search(q)}
+        return {"results": podcasts.search(q, "DE" if db.get_setting("lang") == "de" else country)}
     except Exception as e:
         raise HTTPException(502, f"Suche nicht möglich (Internet?): {e}")
 
@@ -1819,7 +1871,12 @@ def station_restore(sid: int):
 
 @app.post("/api/stations/check")
 def station_check(body: dict = Body(...)):
-    ok, msg = media.check_stream(str(body.get("url", "")).strip())
+    url = str(body.get("url", "")).strip()
+    try:
+        security.check_url(url)
+    except security.Blocked as e:
+        return {"ok": False, "message": str(e)}
+    ok, msg = media.check_stream(url)
     return {"ok": ok, "message": msg}
 
 
@@ -1933,7 +1990,6 @@ def housekeeping():
         time.sleep(3600)
 
 
-@app.on_event("startup")
 def startup():
     setup_logging()
     for d in (config.MEDIA_DIR, config.BUILD_DIR, config.UNITS_DIR, config.TMP_DIR, config.IMG_DIR, config.YT_DIR):

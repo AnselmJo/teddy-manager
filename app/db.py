@@ -233,3 +233,20 @@ def backup(keep=14):
     for old in sorted(glob.glob(os.path.join(config.BACKUP_DIR, "db-*.sqlite")))[:-keep]:
         os.remove(old)
     return target
+
+
+SECRETS = ("secret", "pin_hash", "tc_pass", "ai_key", "yt_token")
+
+
+def export(target):
+    """Kopie ohne Geheimnisse."""
+    src, dst = connect(), sqlite3.connect(target + ".tmp")
+    src.backup(dst)
+    src.close()
+    dst.execute("PRAGMA journal_mode=DELETE")
+    dst.execute(f"DELETE FROM settings WHERE key IN ({','.join('?' * len(SECRETS))})", SECRETS)
+    dst.commit()
+    dst.execute("VACUUM")        # gelöschte Werte stehen sonst noch in freien Seiten
+    dst.close()
+    os.replace(target + ".tmp", target)
+    return target

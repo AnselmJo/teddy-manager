@@ -7,18 +7,37 @@ Traveltonie-Münzen) über TeddyCloud mit Liedern, Geschichten und Radiosendern 
 
 ## Installation
 
-Voraussetzung ist eine laufende TeddyCloud (ab 0.7.0) in Docker. Im Ordner mit TeddyClouds `docker-compose.yaml`:
+Voraussetzung ist eine laufende TeddyCloud (ab 0.7.0) in Docker. Auf diesem Gerät:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/AnselmJo/teddy-manager/main/install.sh
+sh install.sh
+```
+
+Das Skript fragt Docker, welche Ordner, Volumes und welches Netz deine TeddyCloud benutzt, zeigt sie an, schreibt nach deinem OK
+`teddy-manager/docker-compose.yml` und startet. An TeddyCloud wird nichts geändert. Danach `http://<server>:8090/` am Handy öffnen:
+Die Startseite prüft die Verbindung und führt zum ersten Tonie.
+
+Später aktualisieren, im Ordner `teddy-manager`: `docker compose pull && docker compose up -d`.
+
+<details><summary>Von Hand, ohne Skript</summary>
+
+Im Ordner mit TeddyClouds `docker-compose.yaml`:
 
 ```bash
 curl -fL -o docker-compose.override.yml https://raw.githubusercontent.com/AnselmJo/teddy-manager/main/docker-compose.addon.yml
 docker compose up -d
 ```
 
-Danach `http://<server>:8090/` am Handy öffnen. Später aktualisieren: `docker compose pull && docker compose up -d`.
-
 Das passt zu den Volumes aus TeddyClouds eigener Compose-Datei. Gibt es schon eine `docker-compose.override.yml`, den Dienst
 `teddy-manager` dort einfügen. Liegen TeddyClouds Daten in Ordnern statt in Volumes, die linke Seite der Volume-Zeilen anpassen
 oder das Repository klonen ([README.md](README.md#installation-from-a-clone), englisch).
+
+</details>
+
+**Eigene Domain:** Unter IP-Adresse, einfachem Namen und lokalen Endungen (`.local`, `.lan`, `.fritz.box`, `.ts.net` …) geht der
+Teddy Manager sofort. Einen anderen Namen, z. B. `teddy.example.com`, in der Compose-Datei bei `ALLOWED_HOSTS` eintragen. So kann
+keine fremde Webseite über deinen Browser auf das Heimnetz zugreifen.
 
 ## Begriffe
 
@@ -41,7 +60,7 @@ Sprache: Einstellungen → Sprache (Deutsch / English). Icons: Lucide (ISC-Lizen
 in seiner Farbe (auch in TeddyCloud).
 
 - **Neu:** Figur auf eine Toniebox legen → „Erkannt“ → Name und Farbe → Speichern.
-  Hat die Box unbekannte Figuren gesehen, erscheint oben „neue Figur(en) einrichten“; das Auge-Symbol daneben
+  Hat die Box unbekannte Figuren gesehen, erscheint oben „Neue Figur einrichten“; das Auge-Symbol daneben
   blendet sie aus (Archiv).
 - **Detail:** Bild antippen = Bild wählen (eigene Bilder, Kamera, Cover der Titel, Tonie-Bilder aus tonies.json,
   Münze). Name im Feld ändern. Farbe: 12 Farben oder das Farbrad für jede andere Farbe.
@@ -53,7 +72,7 @@ in seiner Farbe (auch in TeddyCloud).
   Figur gespeichert hat) bzw. ihr Download nach dem Bauen.
 - **Zuletzt aufgelegt:** Legt jemand eine Figur auf eine Box, erscheint oben „Gerade aufgelegt“ mit „Öffnen“
   (unbekannte Figuren: „Einrichten“). Einstellungen → Verlauf zeigt die letzten Aufleg-Ereignisse. Gelesen wird
-  TeddyClouds Log über einen nur lesenden Docker-Socket-Proxy (Dienst `teddy-manager-logs`); eine Zuordnung zur
+  TeddyClouds Log über den kleinen Dienst `teddy-manager-logs`, der nichts anderes herausgibt; eine Zuordnung zur
   einzelnen Box gibt das Log nicht her.
 - **Kinderansicht** (Einstellungen → Kinderansicht öffnen): große Kacheln und ein großer Player mit Kapitel-Tasten,
   im Vollbild, wo der Browser es erlaubt; die Zurück-Taste bleibt in der Ansicht. Verlassen: Knopf „Halten zum Beenden“ oben rechts gedrückt halten, bis er rot ist – danach PIN, falls gesetzt.

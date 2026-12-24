@@ -138,6 +138,9 @@ def request(method, path, *, params=None, data=None, json_body=None, content=Non
     idempotent = method == "GET" if idempotent is None else idempotent
     logged_in = False
     attempt = 0
+    known_down = STATE["ok"] is False       # dann nicht jeden Aufruf warten lassen; die Überwachung meldet, wenn sie zurück ist
+    retries = () if known_down else RETRIES
+    timeout = httpx.Timeout(timeout, connect=2 if known_down else 5)
     while True:
         try:
             r = _client().request(method, path, params=params, data=data, json=json_body, content=content,
@@ -145,10 +148,10 @@ def request(method, path, *, params=None, data=None, json_body=None, content=Non
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError, httpx.ReadError,
                 httpx.ReadTimeout, httpx.PoolTimeout) as e:
             safe = idempotent or isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
-            if safe and attempt < len(RETRIES):
+            if safe and attempt < len(retries):
                 if isinstance(e, (httpx.RemoteProtocolError, httpx.ReadError)):
                     _reset_client()   # abgebrochene Keep-Alive-Verbindung (z. B. nach TeddyCloud-Neustart)
-                time.sleep(RETRIES[attempt])
+                time.sleep(retries[attempt])
                 attempt += 1
                 continue
             msg = f"TeddyCloud nicht erreichbar ({type(e).__name__}: {e})"

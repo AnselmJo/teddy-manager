@@ -33,20 +33,23 @@ def test_folders_belong_to_the_library_owner(monkeypatch):
     assert owned == {}
 
 
+REQ = SimpleNamespace(url=SimpleNamespace(scheme="http"))
+
+
 def test_pin_locks_after_five_wrong_tries():
-    main.settings_pin({"pin": "4711"})
+    main.settings_pin(REQ, {"pin": "4711"})
     try:
         for _ in range(5):
             with pytest.raises(HTTPException) as e:
-                main.auth({"pin": "0000"})
+                main.auth(REQ, {"pin": "0000"})
             assert e.value.status_code == 403
         with pytest.raises(HTTPException) as e:      # jetzt hilft auch die richtige nicht sofort
-            main.auth({"pin": "4711"})
+            main.auth(REQ, {"pin": "4711"})
         assert e.value.status_code == 429
         main._pin_fails["until"] = 0
-        assert main.auth({"pin": "4711"}).status_code == 200 and main._pin_fails["n"] == 0
+        assert main.auth(REQ, {"pin": "4711"}).status_code == 200 and main._pin_fails["n"] == 0
     finally:
-        main.settings_pin({"pin": ""})
+        main.settings_pin(REQ, {"pin": ""})
         main._pin_fails.update(n=0, until=0.0)
 
 

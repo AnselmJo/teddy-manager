@@ -10,22 +10,36 @@ services:
       - "${TEDDY_MANAGER_PORT:-8090}:8000"
     environment:
       TZ: ${TZ:-Europe/Berlin}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}      # only for your own domain name, e.g. teddy.example.com
       # TC_LOG_URL: http://teddy-manager-logs:2375/containers/teddycloud/logs    # for "last placed", see below
     volumes:
       - teddy-manager:/data
       - library:/library
       - custom_img:/custom_img
       - config:/tc-config:ro
+    # networks: [default, logs]      # for "last placed"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]      # to write into folders that belong to TeddyCloud's user
     restart: unless-stopped
 
-  # Optional: "last placed" shows which figure was just put on a box. It reads TeddyCloud's log through a proxy that only
-  # allows reading containers. Remove the # here and in front of TC_LOG_URL above.
+  # Optional: "last placed" shows which figure was just put on a box. This small service reads TeddyCloud's log from Docker
+  # and gives out nothing else; only Teddy Manager can reach it. Remove the # here, at "networks" and at TC_LOG_URL.
   # teddy-manager-logs:
   #   container_name: teddy-manager-logs
-  #   image: tecnativa/docker-socket-proxy:0.3.0
-  #   environment: {CONTAINERS: 1, POST: 0}
+  #   image: ${TEDDY_MANAGER_IMAGE:-ghcr.io/anselmjo/teddy-manager:latest}
+  #   command: ["python", "-m", "app.logproxy"]
+  #   environment: {TEDDYCLOUD_CONTAINER: teddycloud}      # name of TeddyCloud's container
   #   volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+  #   networks: [logs]
+  #   security_opt: ["no-new-privileges:true"]
+  #   cap_drop: [ALL]
+  #   healthcheck: {disable: true}
   #   restart: unless-stopped
 
 volumes:
   teddy-manager:
+
+# networks:
+#   logs:
+#     internal: true

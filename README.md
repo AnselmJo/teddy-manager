@@ -13,18 +13,33 @@ drop, tap “Load onto Tonie” – and put the figure on the box.
 
 ## Quick start
 
-You need a running TeddyCloud (0.7.0 or newer) in Docker. In the folder with TeddyCloud's `docker-compose.yaml`:
+You need a running TeddyCloud (0.7.0 or newer) in Docker. On that machine:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/AnselmJo/teddy-manager/main/install.sh
+sh install.sh
+```
+
+The script asks Docker which folders, volumes and network your TeddyCloud uses, shows them, and after your OK writes
+`teddy-manager/docker-compose.yml` and starts it. TeddyCloud itself is not changed. Then open `http://<server>:8090/` on your
+phone: the start page checks the connection and leads you to your first tonie.
+
+To update later, in the `teddy-manager` folder: `docker compose pull && docker compose up -d`.
+
+<details><summary>By hand, without the script</summary>
+
+In the folder with TeddyCloud's `docker-compose.yaml`:
 
 ```bash
 curl -fL -o docker-compose.override.yml https://raw.githubusercontent.com/AnselmJo/teddy-manager/main/docker-compose.addon.yml
 docker compose up -d
 ```
 
-Open `http://<server>:8090/` on your phone. To update later: `docker compose pull && docker compose up -d`.
-
 This works with the volumes of TeddyCloud's own compose file. If you already have a `docker-compose.override.yml`, copy the
 `teddy-manager` service into it. If TeddyCloud's data is in folders instead of volumes, change the left side of the volume
-lines in the file, or use the [installation from a clone](#installation-from-a-clone).
+lines in the file.
+
+</details>
 
 ## What it does
 
@@ -56,7 +71,7 @@ lines in the file, or use the [installation from a clone](#installation-from-a-c
 
 ## Installation from a clone
 
-Use this if TeddyCloud's data is in folders on the host, or if you want the automatic updates. You need access to TeddyCloud's
+Use this if you want the automatic updates or to change the code. You need access to TeddyCloud's
 `library/`, `custom_img/` and `config/` folders and a Docker network that TeddyCloud is attached to. Runs fine on a Raspberry Pi 4.
 
 ```bash
@@ -73,19 +88,21 @@ docker compose pull && docker compose up -d
 |---|---|---|
 | `PORT` | `8090` | Port in your home network |
 | `PUBLIC_URL` | – | Address your phone uses (written into the HTTP Shortcuts file) |
+| `ALLOWED_HOSTS` | – | Own domain names, separated by commas, e.g. `teddy.example.com` or `*.example.com` ([why](#security)) |
+| `TC_WEB_URL` | `https://<this address>:8443` | TeddyCloud's web interface, for the link in the settings |
 | `TEDDYCLOUD_DATA` | `../teddycloud/data` | Folder containing TeddyCloud's `library/`, `custom_img/`, `config/` |
 | `TEDDYCLOUD_NETWORK` | `teddynet` | External Docker network TeddyCloud is attached to |
 | `TC_URL` | `http://teddycloud:80` | TeddyCloud web API as seen from the container |
 | `TEDDYCLOUD_CONTAINER` | `teddycloud` | Container name, used to read its log for “last placed” |
-| `TC_LOG_URL` | (proxy URL) | Set to empty to disable log reading (then also remove the `teddy-manager-logs` service) |
+| `TC_LOG_URL` | (log service) | Set to empty to disable log reading (then also remove the `teddy-manager-logs` service) |
 | `IMAGE` | – | Use a published image instead of building locally |
 | `TM_FOLDER` / `IMG_FOLDER` | `_teddy-manager` / `teddy-manager` | Own folders inside TeddyCloud's `library/` and `custom_img/` |
 | `UPDATE_REPO` | `AnselmJo/teddy-manager` | Shows a notice in the settings when a newer release exists (empty = off) |
 | `TC_USER` / `TC_PASS` | – | Only if TeddyCloud's web login is switched on (can also be entered in the app) |
 
-**About the Docker socket proxy:** “last placed” needs TeddyCloud's log. The compose file adds
-`tecnativa/docker-socket-proxy` with read-only container access (`CONTAINERS=1`, `POST=0`) on an internal network that
-only the manager can reach. If you don't want that, remove the service and set `TC_LOG_URL=`.
+**About the Docker socket:** “last placed” needs TeddyCloud's log. The compose file adds `teddy-manager-logs`, a very small
+service ([source](app/logproxy.py)) that gives out the log lines of the TeddyCloud container and nothing else, on an internal
+network that only the manager can reach. If you don't want that, remove the service and set `TC_LOG_URL=`.
 
 TeddyCloud may run without root (`PUID`/`PGID`): the manager gives its folders in the library to the same user.
 
@@ -100,7 +117,21 @@ can be adopted without re-encoding:
 docker exec teddy-manager python -m app.importer --prefix E0040350ABCD --dry-run
 ```
 
-**HTTPS** (needed to install the PWA on Android) works through any reverse proxy, e.g. Caddy with `tls internal`.
+**HTTPS** (needed to install the PWA on Android) works through any reverse proxy, e.g. Caddy with `tls internal`. If you use
+your own domain name, add it to `ALLOWED_HOSTS`.
+
+## Security
+
+Teddy Manager is made for the home network. Don't open it to the internet; use a VPN such as WireGuard or Tailscale on the road.
+
+- Everybody in your network can use it. A PIN keeps children out, it does not stop an attacker.
+- Other websites can't reach it through your browser: requests from other pages and unknown host names are refused. IP addresses,
+  plain names and local endings (`.local`, `.lan`, `.home.arpa`, `.fritz.box`, `.ts.net` …) always work, everything else has to be
+  listed in `ALLOWED_HOSTS`. The same goes for pages on other machines that embed it, e.g. a Home Assistant dashboard.
+- The container runs without extra privileges and only writes to its own folders. Uploads are read as audio and nothing else.
+- The downloaded backup contains no passwords or keys. The daily copies in the data folder do.
+
+Found something? See [SECURITY.md](SECURITY.md).
 
 ## How it works
 
@@ -176,6 +207,11 @@ Plain Python (FastAPI) and vanilla JavaScript – no frontend build step. Tests 
 playback against a real TeddyCloud; CI runs it every week against the TeddyCloud release and its `develop` branch.
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+
+## Roadmap
+
+What is planned next, and how Teddy Manager and TeddyCloud can grow closer: [ROADMAP.md](ROADMAP.md). Ideas and votes are welcome
+in the [issues](https://github.com/AnselmJo/teddy-manager/issues).
 
 ## TeddyCloud wishlist
 

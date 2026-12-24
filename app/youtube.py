@@ -23,7 +23,7 @@ import urllib.parse
 
 import httpx
 
-from . import config, db, media
+from . import config, db, media, security
 
 log = logging.getLogger("youtube")
 
@@ -168,7 +168,7 @@ def selftest(env):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def update(spec=None, reason="täglich"):
+def update(reason="täglich"):
     """Neue Umgebung neben der alten bauen, testen, dann umschalten – sonst alte behalten."""
     if not _env_lock.acquire(blocking=False):
         return False
@@ -181,7 +181,7 @@ def update(spec=None, reason="täglich"):
         try:
             subprocess.run([sys.executable, "-m", "venv", new], check=True, capture_output=True, timeout=300)
             p = subprocess.run([_bin(new, "python"), "-m", "pip", "install", "--no-cache-dir", "--upgrade",
-                                *(spec or PIP_SPEC)], capture_output=True, text=True, timeout=1800)
+                                *PIP_SPEC], capture_output=True, text=True, timeout=1800)
             if p.returncode != 0:
                 err = [ln for ln in p.stderr.splitlines() if ln.startswith("ERROR")]
                 raise RuntimeError("Installation: " + (err[0] if err else p.stderr.strip()[-200:])[:250])
@@ -326,7 +326,7 @@ def sponsorblock(video_id):
 
 
 def silence_cuts(path, duration):
-    p = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", path, "-vn",
+    p = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", *media.SAFE_INPUT, "-i", path, "-vn",
                         "-af", "silencedetect=noise=-50dB:d=0.5", "-f", "null", "-"],
                        capture_output=True, text=True, timeout=900)
     starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", p.stderr)]
@@ -344,7 +344,7 @@ def silence_cuts(path, duration):
 
 
 def measure_loudness(path):
-    p = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", path, "-vn",
+    p = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", *media.SAFE_INPUT, "-i", path, "-vn",
                         "-af", "loudnorm=I=-18:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"],
                        capture_output=True, text=True, timeout=1800)
     m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", p.stderr, re.S)
@@ -399,9 +399,7 @@ def _cover(url):
     if not url:
         return None
     try:
-        r = httpx.get(url, timeout=20, follow_redirects=True)
-        r.raise_for_status()
-        return media.store_image(r.content, "cover", "")
+        return media.store_image(security.fetch(url, 20), "cover", "")
     except Exception as e:
         log.info("Cover %s nicht geladen: %s", url, e)
         return None

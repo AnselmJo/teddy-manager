@@ -38,6 +38,7 @@ def fake(monkeypatch):
 def test_retry_then_ok(fake):
     behaviour, calls = fake
     behaviour["fail"] = 2
+    tc.STATE["ok"] = True
     assert tc.version() == "v0.7.1"
     assert len(calls) == 3 and tc.STATE["ok"] is True
 

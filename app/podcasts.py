@@ -17,17 +17,19 @@ import xml.etree.ElementTree as ET
 
 import httpx
 
-from . import config, db, media
+from . import config, db, media, security
 
 log = logging.getLogger("podcasts")
 ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
 UA = {"User-Agent": "TeddyManager (home network)"}
 _lock = threading.Lock()
 _wake = threading.Event()
+MAX_EPISODE = 1_000_000_000
+_unreadable = set()
 
 
-def search(term):
-    r = httpx.get("https://itunes.apple.com/search", params={"media": "podcast", "term": term, "country": "DE", "limit": 25},
+def search(term, country="DE"):
+    r = httpx.get("https://itunes.apple.com/search", params={"media": "podcast", "term": term, "country": country if re.fullmatch("[A-Z]{2}", country) else "US", "limit": 25},
                   timeout=15, headers=UA)
     r.raise_for_status()
     return [{"title": x.get("collectionName") or x.get("trackName"), "author": x.get("artistName") or "",
@@ -48,9 +50,7 @@ def _dur(text):
 
 
 def parse_feed(url):
-    r = httpx.get(url, timeout=30, follow_redirects=True, headers=UA)
-    r.raise_for_status()
-    root = ET.fromstring(r.content)
+    root = ET.fromstring(security.fetch(url, 30, UA))
     ch = root.find("channel")
     if ch is None:
         raise ValueError("Kein RSS-Feed")
@@ -80,9 +80,7 @@ def _image(url, label):
     if not url:
         return None
     try:
-        r = httpx.get(url, timeout=20, follow_redirects=True, headers=UA)
-        r.raise_for_status()
-        return media.store_image(r.content, "cover", label[:120])
+        return media.store_image(security.fetch(url, 20, UA), "cover", label[:120])
     except Exception as e:
         log.info("Bild %s nicht geladen: %s", url, e)
         return None
@@ -122,9 +120,13 @@ def _download(item, pod):
     fd, tmp = tempfile.mkstemp(dir=config.TMP_DIR, suffix=ext)
     h = hashlib.sha256()
     try:
-        with os.fdopen(fd, "wb") as out, httpx.stream("GET", item["url"], timeout=60, follow_redirects=True, headers=UA) as r:
+        with os.fdopen(fd, "wb") as out, security.client(60, UA) as c, c.stream("GET", item["url"]) as r:
             r.raise_for_status()
+            size = 0
             for chunk in r.iter_bytes(1 << 16):
+                size += len(chunk)
+                if size > MAX_EPISODE:
+                    raise ValueError("Folge zu groß.")
                 h.update(chunk)
                 out.write(chunk)
         dst = media.unique_path(folder, media.slugify(item["title"], 50), ext)
@@ -152,6 +154,8 @@ def sync(pid):
             if m and m["deleted_at"]:
                 with db.tx() as c:
                     c.execute("UPDATE media SET deleted_at=NULL WHERE id=?", (m["id"],))
+            if not m and item["url"] in _unreadable:
+                continue
             if not m:
                 _set(pid, status=f"Lädt Folge {n + 1}/{len(window)}")
                 path, sha = _download(item, pod)
@@ -163,8 +167,11 @@ def sync(pid):
                     try:
                         meta = media.read_metadata(path, os.path.basename(path))
                         duration = meta["duration"]
-                    except Exception:
-                        duration = item["duration"]
+                    except Exception as e:       # keine Tondatei: weglassen und bis zum Neustart nicht wieder laden
+                        log.warning("Folge %s nicht lesbar: %s", item["title"], e)
+                        os.remove(path)
+                        _unreadable.add(item["url"])
+                        continue
                     ep_cover = _image(item["image"], item["title"]) if item["image"] and item["image"] != feed["image"] else cover
                     with db.tx() as c:
                         mid = c.execute("""INSERT INTO media(kind,title,artist,duration,path,orig_name,sha256,cover_id,

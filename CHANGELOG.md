@@ -2,17 +2,38 @@
 
 All notable changes to Teddy Manager. Versions follow [Semantic Versioning](https://semver.org).
 
-## 0.1.2
+## 0.2.0
+
+**Please update.** This release closes several security holes. In 0.1.x, a website opened by anybody in your home network could
+have triggered actions in Teddy Manager, up to installing software in its container.
+
+**Security**
+
+- Requests from other websites and unknown host names are refused. If you use your own domain name, add it to `ALLOWED_HOSTS`.
+- The importer's update only installs its fixed list of packages. Before, a request could name any package.
+- With a PIN set, sharing files to the app needs the PIN too.
+- The downloaded backup no longer contains the PIN, TeddyCloud's password, the AI key or the import token.
+- Addresses of podcasts, stations and pictures can't point to the container itself or to its log service. Playlists disguised as
+  audio files can't pull in other files. Size limits for uploads, episodes and pictures.
+- The AI key is not sent to a new address unless you enter it again.
+- The container runs with fewer privileges. “Last placed” uses a small service of its own that only gives out TeddyCloud's log,
+  instead of a proxy that could read the settings of all containers.
+- Updated libraries (FastAPI, Pillow and others) with fixes for known vulnerabilities.
 
 **New**
 
-- Installation with a single file next to TeddyCloud's own compose file (`docker-compose.addon.yml`), no clone and no settings
-  needed. The previous way did not fit TeddyCloud's default setup with named volumes.
+- `install.sh` finds your TeddyCloud, its folders and its network by itself and sets Teddy Manager up next to it. It works with
+  volumes, folders and containers started without compose.
+- The start page checks the connection, the shared folders and the encoder, says what is wrong and how to fix it, and leads to the
+  first tonie in three steps. The same check is under *Settings → TeddyCloud*.
+- Installation by hand with a single file next to TeddyCloud's own compose file (`docker-compose.addon.yml`).
 - The app starts in the language of the browser (German or English, English for all others). Messages from the server, such as
   errors while building, are now shown in English too.
 
 **Fixed**
 
+- The start page no longer stays empty for several seconds while TeddyCloud is unreachable.
+- The podcast search uses the country of your device instead of always Germany.
 - Setting up a tonie could fail with “Internal Server Error” when its default picture was created twice at the same time.
 - A tag TeddyCloud does not know, for example after reinstalling TeddyCloud, no longer keeps a tonie in the error state; it is
   created again.

@@ -22,7 +22,7 @@ function icon(name, cls = "") {
   s.setAttribute("class", "ic " + cls);
   s.setAttribute("aria-hidden", "true");
   const u = document.createElementNS(SVGNS, "use");
-  u.setAttribute("href", `/static/vendor/icons.svg?v=17#i-${name}`);
+  u.setAttribute("href", `/static/vendor/icons.svg?v=18#i-${name}`);
   s.append(u);
   return s;
 }
@@ -542,19 +542,66 @@ function tonieTile(x) {
     h("div", { class: "badge-pos" }, statusBadge(x)));
 }
 
+/* ---------- Erste Schritte ---------- */
+function checkRow(c) {
+  const bad = c.ok === false;
+  const soft = c.key === "figures" || c.key === "space";
+  const info = (c.key === "teddycloud" && c.ok) || c.key === "space" ? c.info : "";
+  return h("li", { class: "row nav-row" },
+    icon(c.ok ? "circle-check" : bad ? "triangle-alert" : "circle", c.ok ? "ok-ic" : bad && !soft ? "err-ic" : "muted"),
+    h("div", { class: "main" }, h("div", { class: "t" }, t("chk_" + c.key), info ? h("span", { class: "muted small" }, " · " + info) : ""),
+      bad ? h("div", { class: "s wrap" }, t("fix_" + c.key), c.info && !info ? h("div", { class: "small" }, "(" + srv(c.info) + ")") : "") : ""));
+}
+
+/* Leere App: in drei Schritten zum ersten Tonie; meldet zuerst, falls TeddyCloud oder die Ordner nicht passen */
+function welcomeCard() {
+  const step = (n, done, title, text, action) => h("li", { class: "row nav-row step" + (done ? " done" : "") },
+    h("span", { class: "step-no" }, done ? icon("circle-check", "ok-ic") : String(n)),
+    h("div", { class: "main" }, h("div", { class: "t" }, title), h("div", { class: "s wrap" }, text)), action || "");
+  const card = h("div", { class: "card welcome" }, h("h3", { class: "first" }, t("welcome")), h("p", { class: "muted small" }, t("welcomeCheck")));
+  const load = async (fresh) => {
+    const d = await api("/api/setup" + (fresh ? "?fresh=1" : ""), { quiet: true }).catch(() => null);
+    if (!d) return;
+    const problems = d.checks.filter((c) => c.ok === false);
+    card.replaceChildren(h("h3", { class: "first" }, t("welcome")), h("ul", { class: "list steps" },
+      step(1, d.ok, t("stepConnect"), d.ok ? t("stepConnected") : t("stepProblem"),
+        d.ok ? "" : btn("refresh-cw", t("checkAgain"), () => load(true), "btn small-btn")),
+      ...(d.ok ? [] : problems.map(checkRow)),
+      step(2, d.songs > 0, t("stepSongs"), d.songs ? t("stepSongsDone", { n: d.songs }) : t("stepSongsText"),
+        h("a", { class: "btn small-btn" + (d.ok && !d.songs ? " primary" : ""), href: "#bibliothek" }, icon("music"), t("library"))),
+      step(3, false, t("stepFigure"), t("stepFigureText"),
+        btn("plus", t("add"), openLearn, "btn small-btn" + (d.ok && d.songs ? " primary" : "")))),
+      d.pin_set ? "" : h("p", { class: "muted small" }, icon("lock", "sm"), " ", t("pinAdvice"), " ",
+        h("a", { href: "#einstellungen/pin" }, t("pin"))));
+  };
+  load();
+  return card;
+}
+
 async function viewTonies() {
   setHeader(t("tonies"));
   const nav = NAV;
-  const [data, tagData] = await Promise.all([api("/api/tonies"), api("/api/tags", { quiet: true }).catch(() => ({ tags: [] }))]);
-  if (nav !== NAV) return;
+  // Die Figuren kommen von TeddyCloud und können dauern – die eigenen Tonies warten nicht darauf
+  let drawn = false;
+  const tagsLoaded = api("/api/tags", { quiet: true }).then((d) => d.tags, () => []).then((tags) => {
+    S.tags = tags;
+    if (drawn && nav === NAV) drawTonies(nav, tags);
+  });
+  const data = await api("/api/tonies");
   S.tonies = data.tonies;
-  const tags = tagData.tags;
+  await Promise.race([tagsLoaded, new Promise((r) => setTimeout(r, 400))]);
+  if (nav !== NAV) return;
+  drawn = true;
+  drawTonies(nav, S.tags || []);
+}
+
+function drawTonies(nav, tags) {
   const active = S.tonies.filter((x) => !x.archived);
   const unknown = tags.filter((x) => x.kind === "unbekannt" && !x.archived);
   const others = tags.filter((x) => (x.kind === "original" || x.kind === "kreativ") && !x.archived);
   const archivedN = S.tonies.filter((x) => x.archived).length + tags.filter((x) => x.archived).length;
   const banner = unknown.length ? h("div", { class: "banner" },
-    h("button", { class: "grow", onclick: openLearn }, icon("plus"), t("newFigures", { n: unknown.length })),
+    h("button", { class: "grow", onclick: openLearn }, icon("plus"), unknown.length === 1 ? t("newFigure1") : t("newFigures", { n: unknown.length })),
     iconBtn("eye-off", t("archiveAll"), async () => {
       await Promise.all(unknown.map((x) => api(`/api/tags/${x.uid}/archive`, { method: "POST" })));
       toast(t("archived"), { undo: async () => { await Promise.all(unknown.map((x) => api(`/api/tags/${x.uid}/archive`, { method: "DELETE" }))); viewTonies(); } });
@@ -565,7 +612,10 @@ async function viewTonies() {
   const more = h("ul", { class: "list card nav-list" },
     others.length ? navRow("package", t("othersTitle"), others.length, "#figuren") : "",
     archivedN ? navRow("archive", t("archiveTitle"), archivedN, "#archiv") : "");
-  show("tonies", banner, grid, more.children.length ? more : "");
+  const welcome = S.tonies.length ? "" : (drawTonies.card = drawTonies.nav === nav && drawTonies.card || welcomeCard());
+  drawTonies.nav = nav;
+  show("tonies", welcome, banner, grid, more.children.length ? more : "");
+  clearInterval(S.poll);
   if (S.tonies.some((x) => BUSY.includes(x.status))) S.poll = setInterval(async () => {
     const d = await api("/api/tonies", { quiet: true }).catch(() => null);
     if (!d || nav !== NAV) return;
@@ -1565,7 +1615,7 @@ async function openPodcastSearch() {
     timer = setTimeout(async () => {
       if (q.value.trim().length < 3) return;
       results.replaceChildren(h("p", { class: "center" }, h("span", { class: "spin" })));
-      const r = await api(`/api/podcasts/search?q=${encodeURIComponent(q.value.trim())}`).catch(() => ({ results: [] }));
+      const r = await api(`/api/podcasts/search?country=${(navigator.language.split("-")[1] || "US").toUpperCase()}&q=${encodeURIComponent(q.value.trim())}`).catch(() => ({ results: [] }));
       results.replaceChildren(...r.results.map((x) => h("li", { class: "row clickable", onclick: () => subscribeSheet(x) },
         thumb(x.image, "podcast"), h("div", { class: "main" }, h("div", { class: "t" }, x.title), h("div", { class: "s" }, x.author)),
         icon("plus", "muted"))));
@@ -1699,20 +1749,26 @@ async function viewTeddyCloud(st, untested) {
       await api("/api/teddycloud/login", { method: "POST", json: { user: user.value, ...(pass.value ? { password: pass.value } : {}) } });
       toast(t("saved")); viewSettings("teddycloud");
     }, "btn primary block"));
-  const status = h("div", { class: "card" },
+  const status = st.teddycloud && !untested ? "" : h("div", { class: "card" },
     h("p", {}, icon(st.teddycloud ? "circle-check" : "triangle-alert"), " ",
       st.teddycloud ? `${t("connected")} · ${st.tc_version}` : c.auth ? t("tcAuthBanner") : t("offline")),
     !st.teddycloud && c.error ? h("p", { class: "muted small" }, srv(c.error)) : "",
     !st.teddycloud ? h("p", { class: "muted small" }, t("tcRetryText")) : "",
     untested ? h("p", { class: "warn-text small" }, t("untested", { x: st.tc_version })) : "");
-  show("einstellungen", status,
+  const checks = h("ul", { class: "list card nav-list" }, h("li", { class: "row nav-row muted" }, icon("circle"), t("checking")));
+  const runChecks = async (fresh) => {
+    const d = await api("/api/setup" + (fresh ? "?fresh=1" : ""), { quiet: true }).catch(() => null);
+    if (d) checks.replaceChildren(...d.checks.map(checkRow), navRow("refresh-cw", t("checkAgain"), "", null, () => runChecks(true)));
+  };
+  runChecks();
+  show("einstellungen", status, checks,
     h("ul", { class: "list card nav-list" },
       navRow("refresh-cw", t("syncAll"), "", null, async () => { await api("/api/sync", { method: "POST" }); toast(t("syncing")); }),
       navRow("download", t("tcTonies"), "", null, async () => {
         toast(t("tcToniesRunning"));
         await api("/api/teddycloud/tonies-update", { method: "POST" }); toast(t("tcToniesDone"));
       }),
-      navRow("external-link", t("openTc"), "", null, () => window.open(`https://${location.hostname}:8443/`, "_blank", "noopener"))),
+      navRow("external-link", t("openTc"), "", null, () => window.open(st.tc_web || `https://${location.hostname}:8443/`, "_blank", "noopener"))),
     login);
 }
 
