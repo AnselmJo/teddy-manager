@@ -1,0 +1,31 @@
+# Teddy Manager next to an existing TeddyCloud, without cloning this repository.
+# Save this file as docker-compose.override.yml in the folder with TeddyCloud's docker-compose.yaml, then: docker compose up -d
+# It uses the volumes of TeddyCloud's own compose file. If yours are folders (./library:/teddycloud/data/library), write
+# the same folders on the left side below.
+services:
+  teddy-manager:
+    container_name: teddy-manager
+    image: ${TEDDY_MANAGER_IMAGE:-ghcr.io/anselmjo/teddy-manager:latest}
+    ports:
+      - "${TEDDY_MANAGER_PORT:-8090}:8000"
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+      # TC_LOG_URL: http://teddy-manager-logs:2375/containers/teddycloud/logs    # for "last placed", see below
+    volumes:
+      - teddy-manager:/data
+      - library:/library
+      - custom_img:/custom_img
+      - config:/tc-config:ro
+    restart: unless-stopped
+
+  # Optional: "last placed" shows which figure was just put on a box. It reads TeddyCloud's log through a proxy that only
+  # allows reading containers. Remove the # here and in front of TC_LOG_URL above.
+  # teddy-manager-logs:
+  #   container_name: teddy-manager-logs
+  #   image: tecnativa/docker-socket-proxy:0.3.0
+  #   environment: {CONTAINERS: 1, POST: 0}
+  #   volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+  #   restart: unless-stopped
+
+volumes:
+  teddy-manager:

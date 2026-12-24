@@ -3,6 +3,7 @@ import hmac
 import json
 import logging
 import logging.handlers
+import math
 import mimetypes
 import os
 import random
@@ -44,6 +45,12 @@ def setup_logging():
 
 
 app = FastAPI(title="Teddy Manager", docs_url=None, redoc_url=None)
+
+
+@app.exception_handler(tc.TCError)
+async def tc_error(request: Request, exc: tc.TCError):
+    """TeddyCloud weg oder mit Fehler: verständliche Meldung statt „Internal Server Error“."""
+    return JSONResponse({"detail": str(exc)}, status_code=502)
 
 
 # ---------------------------------------------------------------- Hilfen
@@ -182,12 +189,21 @@ def _auth_cookie(r):
     r.set_cookie("tm_auth", _pin_token(), max_age=365 * 86400, samesite="lax", httponly=True)
 
 
+_pin_fails = {"n": 0, "until": 0.0}      # 4 Ziffern sind schnell durchprobiert -> nach 5 Fehlversuchen warten
+
+
 @app.post("/api/auth")
 def auth(body: dict = Body(...)):
     ph = db.get_setting("pin_hash")
     pin = str(body.get("pin", ""))
+    wait = _pin_fails["until"] - time.monotonic()
+    need(not ph or wait <= 0, f"Zu viele Versuche. Bitte {math.ceil(wait)} s warten.", 429)
     if ph and not hmac.compare_digest(hashlib.sha256((_secret() + pin).encode()).hexdigest(), ph):
+        _pin_fails["n"] += 1
+        if _pin_fails["n"] >= 5:
+            _pin_fails["until"] = time.monotonic() + min(30 * 2 ** (_pin_fails["n"] - 5), 900)
         raise HTTPException(403, "PIN falsch.")
+    _pin_fails["n"] = 0
     r = JSONResponse({"ok": True})
     if ph:
         _auth_cookie(r)
@@ -261,7 +277,7 @@ def settings_get():
     return {"pin_set": bool(db.get_setting("pin_hash")), "term": config.TERM, "term_plural": config.TERM_PLURAL,
             "version": VERSION, "teddycloud": ver is not None, "tc_version": ver, "tc_tested": TESTED_TC,
             "tc": tc_status(),
-            "busy": worker.busy(), "lang": db.get_setting("lang", "de"), "usage": usage, "free": free,
+            "busy": worker.busy(), "lang": db.get_setting("lang"), "usage": usage, "free": free,
             "kids": db.get_setting("kids") == "1", "boxlog": boxlog.status()}
 
 
@@ -300,7 +316,10 @@ def update_check():
 def settings_lang(body: dict = Body(...)):
     lang = body.get("lang")
     need(lang in ("de", "en"), "lang")
+    if body.get("initial") and db.get_setting("lang"):      # schon gewählt – das erste Gerät gibt nur den Standard vor
+        return {"ok": True}
     db.set_setting("lang", lang)
+    categories.seed(lang)
     return {"ok": True}
 
 
@@ -1327,7 +1346,7 @@ async def tag_play(ruid: str, request: Request):
 def _tc_at_least(*want):
     ver = tc.STATE["version"] or ""
     nums = tuple(int(x) for x in re.findall(r"\d+", ver)[:3])
-    return bool(nums) and nums >= want
+    return nums >= want if nums else bool(ver)      # „vX.X.X“: selbst gebaut oder develop, also neuer als jede Version
 
 
 @app.get("/api/tags/{ruid}/tracks")
@@ -1918,7 +1937,7 @@ def housekeeping():
 def startup():
     setup_logging()
     for d in (config.MEDIA_DIR, config.BUILD_DIR, config.UNITS_DIR, config.TMP_DIR, config.IMG_DIR, config.YT_DIR):
-        os.makedirs(d, exist_ok=True)
+        media.make_dir(d)
     old_norm = os.path.join(config.TM_DIR, "cache", "norm")   # Cache von v1.0
     if os.path.isdir(old_norm):
         shutil.rmtree(old_norm, ignore_errors=True)
@@ -1930,7 +1949,7 @@ def startup():
     podcasts.start()
     boxlog.start()
     boxplan.start()
-    categories.start(db.get_setting("lang", "de"))
+    categories.start(db.get_setting("lang"))
     threading.Thread(target=housekeeping, daemon=True, name="housekeeping").start()
     log.info("Teddy Manager %s gestartet", VERSION)
 

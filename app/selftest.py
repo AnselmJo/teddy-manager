@@ -10,11 +10,11 @@ import sys
 import time
 import wave
 
-from . import config, tc
+from . import config, media, tc
 
 
 def encode_ok(timeout=120):
-    os.makedirs(config.BUILD_DIR, exist_ok=True)
+    media.make_dir(config.BUILD_DIR)
     name = f".selftest-{int(time.time() * 1000)}"
     wav, taf = os.path.join(config.BUILD_DIR, name + ".wav"), os.path.join(config.BUILD_DIR, name + ".taf")
     try:

@@ -180,11 +180,17 @@ def request(method, path, *, params=None, data=None, json_body=None, content=Non
         return r
 
 
+def _reason(r):
+    """Text der Fehlerantwort für die Anzeige; TeddyClouds HTML-Fehlerseite sagt nicht mehr als der Statuscode."""
+    text = r.text.strip()
+    return "" if text[:200].lstrip().lower().startswith(("<!doctype", "<html")) else ": " + text[:300] if text else ""
+
+
 def _call(method, path, *, params=None, data=None, json_body=None, content=None, timeout=30.0, idempotent=None):
     r = request(method, path, params=params, data=data, json_body=json_body, content=content, timeout=timeout,
                 idempotent=idempotent)
     if r.status_code != 200:
-        raise TCError(f"TeddyCloud {method} {path} -> HTTP {r.status_code}: {r.text.strip()[:300]}")
+        raise TCError(f"TeddyCloud {method} {path} -> HTTP {r.status_code}{_reason(r)}")
     return r
 
 
@@ -202,7 +208,13 @@ def tag_index():
 
 
 def tag_info(ruid):
-    return _call("GET", "/api/getTagInfo", params={"ruid": ruid}).json().get("tagInfo", {})
+    """Leer, wenn TeddyCloud den Tag nicht kennt (404) – z. B. nach einer Neuinstallation von TeddyCloud."""
+    r = request("GET", "/api/getTagInfo", params={"ruid": ruid})
+    if r.status_code == 404:
+        return {}
+    if r.status_code != 200:
+        raise TCError(f"TeddyCloud GET /api/getTagInfo -> HTTP {r.status_code}{_reason(r)}")
+    return r.json().get("tagInfo") or {}
 
 
 def content_set(ruid, **fields):

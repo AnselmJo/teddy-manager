@@ -413,6 +413,7 @@ def _loop():
         _wake.clear()
 
 
-def start(lang="de"):
-    seed(lang)
+def start(lang=None):
+    if lang:        # sonst erst, wenn das erste Gerät seine Sprache meldet (Namen der Vorschläge)
+        seed(lang)
     threading.Thread(target=_loop, daemon=True, name="categories").start()

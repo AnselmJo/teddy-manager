@@ -1,83 +1,73 @@
 # Teddy Manager
 
-Teddy Manager is a simple, phone-first web app for your home network that fills **custom Tonies** – your own NFC tags or 3D-printed
-figures – with songs, stories, radio stations and podcasts through [TeddyCloud](https://github.com/toniebox-reverse-engineering/teddycloud).
+Fill your own Tonies from your phone. Teddy Manager is a small web app that runs next to
+[TeddyCloud](https://github.com/toniebox-reverse-engineering/teddycloud): upload songs and stories, sort them with drag and
+drop, tap “Load onto Tonie” – and put the figure on the box.
 
-You arrange content on your phone; the manager builds a proper TAF file with one chapter per track (tap the box to
-skip), assigns it in TeddyCloud and keeps everything in sync.
+![Overview, playlist, library and kids view](docs/screenshots/overview-en.webp)
 
 > Deutsche Anleitung: [README.de.md](README.de.md)
 
 > **Not affiliated with Boxine GmbH / tonies®.** “Tonie” and “Toniebox” are trademarks of Boxine GmbH. This is an
 > independent hobby project for use with your own boxes, your own tags and your own audio files.
 
-## Features
+## Quick start
 
-- **Custom Tonies** – learn new tags by placing them on a box, give them a name, colour and picture (a coin-style
-  default image is generated in the tonie's colour). Original and Creative Tonies are only listed, never changed.
-- **Playlists** – drag & drop order, shuffle, swap or copy content between tonies, even volume (EBU R128).
-  Changes are kept as a **draft** until you tap “Load onto Tonie”.
-- **Box up to date?** – shows whether a box already has the current version of a tonie (from the box's own report
-  when it wakes up) or still plays the old one.
-- **Last placed** – the app notices when a figure is put on a box (read from TeddyCloud's log through a read-only
-  Docker socket proxy) and offers to open it; a history shows recent placements.
-- **Kids view** – big tiles and a big player on the phone (Settings → Open kids view), full screen where the browser
-  allows it, the back button stays inside; leave it by holding the exit button, then the PIN if one is set.
-- **Categories** – your own categories, each with keywords: songs are sorted automatically from title, artist and
-  album (free, offline). Filter the library by colour chips (behind a toggle); when adding tracks to a tonie its theme
-  is preselected, an “Unused” filter and a badge show on how many tonies a song already is.
-- **AI sorting (optional, off by default)** – also sorts songs without matching keywords. Simplest and free: copy the
-  list, paste it into the free version of ChatGPT, Claude or Gemini and paste the answer back – no account link, no key.
-  The prompt contains your categories; the AI may suggest new ones (with keywords) when none fits, or create a set
-  from scratch. Or connect [Ollama](https://ollama.com) in your network or any service with an OpenAI-compatible API.
-  Only title, artist and album are sent. Priority: by hand > keywords > AI, also when re-sorting.
-- **Duplicate songs** – same title and artist with a similar length (or the same YouTube video); merging keeps one and
-  replaces the others in every tonie.
-- **Phone player** – lock-screen and headphone controls with chapters, sleep timer (minutes or end of chapter),
-  and “Save to phone” for listening without a connection (needs the https address with a certificate the phone trusts; when away, open the same address or the app icon – it starts from storage).
-- **Play on the phone** – play any custom tonie (and original/Creative Tonies whose content the box has cached) with
-  chapter skipping and a seekable mini player; see on which tonies a track is used and jump there.
-- **Single chapters** – open the chapter list of any figure, play from a chapter or download selected chapters
-  unchanged (one as Ogg, several as ZIP; downloading needs TeddyCloud 0.7.1+).
-- **Sleep mode** – a tonie gets quieter over 15–90 minutes and then stops (repeats the playlist if needed).
-  The volume curve is rendered into the audio, since the box can't do this itself.
-- **Library** – upload songs and stories (Opus, MP3, M4A/M4B, FLAC, WAV, TAF), multi-part stories with natural
-  sorting, chapter detection, duplicate detection, cover art, unused filter, waveform trimmer.
-- **Radio** – internet radio stations as tonie content (TeddyCloud streams them live).
-- **Podcasts** – subscribe via search or RSS; the newest episodes can fill a tonie automatically.
-- **Toniebox settings** – max volume (speaker/headphones), tap-to-skip and direction, LED, plus an **evening mode**
-  schedule per box.
-- **Import by link (optional, off by default)** – share a YouTube / YouTube Music link from your phone (via the
-  *HTTP Shortcuts* app) or search YouTube Music inside the app with a seekable preview. Picks the clean song version
-  of music videos, removes SponsorBlock segments and silence non-destructively. See the legal note below.
-- **Always connected to TeddyCloud** – retries, a status check every 30 s, a warning bar when it is unreachable,
-  automatic rebuild of tonies that failed meanwhile, support for TeddyCloud's optional web login.
-- **Automatic updates (optional)** – monthly updates of Teddy Manager and TeddyCloud with backup, check and
-  automatic rollback; one command to switch on (see below).
-- **Robust** – one build queue, atomic TAF builds (old content stays until the new one is verified), idempotent sync
-  (“sync everything” restores the desired state), daily database backups.
-- German and English UI, light and dark mode, installable PWA, optional 4-digit PIN.
+You need a running TeddyCloud (0.7.0 or newer) in Docker. In the folder with TeddyCloud's `docker-compose.yaml`:
 
-## Requirements
+```bash
+curl -fL -o docker-compose.override.yml https://raw.githubusercontent.com/AnselmJo/teddy-manager/main/docker-compose.addon.yml
+docker compose up -d
+```
 
-- A running **TeddyCloud** (tested with **v0.7.0** and **v0.7.1**) in Docker, with its web API reachable from the manager's
-  container (same Docker network).
-- Access to TeddyCloud's data folders `library/`, `custom_img/` and `config/` (bind mounts).
-- Docker with Compose. Runs fine on a Raspberry Pi 4.
+Open `http://<server>:8090/` on your phone. To update later: `docker compose pull && docker compose up -d`.
 
-## Installation
+This works with the volumes of TeddyCloud's own compose file. If you already have a `docker-compose.override.yml`, copy the
+`teddy-manager` service into it. If TeddyCloud's data is in folders instead of volumes, change the left side of the volume
+lines in the file, or use the [installation from a clone](#installation-from-a-clone).
+
+## What it does
+
+**Fill tonies**
+- Learn a new tag by placing it on a box, give it a name, colour and picture. Original and Creative Tonies are only listed,
+  never changed.
+- Playlists with drag and drop, shuffle, swap and copy. Changes stay a **draft** until you tap “Load onto Tonie”. One chapter
+  per track, so tapping the box skips.
+- Even volume (EBU R128) and a **sleep mode** that gets quieter over 15–90 minutes and then stops.
+- Internet radio, and podcasts that fill a tonie with the newest episodes by themselves.
+
+**Library**
+- Upload Opus, MP3, M4A/M4B, FLAC, WAV and TAF, multi-part stories included. Trim with a waveform, find duplicates, see what is
+  not used yet.
+- Your own categories, sorted by keywords, offline. Optional AI sorting: by copy and paste with any free chat, or with
+  [Ollama](https://ollama.com) or another OpenAI-compatible API. Only title, artist and album are sent. Off by default.
+- Import by link (optional, off by default, see the [legal note](#import-by-link--legal-note)).
+
+**On the phone**
+- Play every custom tonie, and original ones whose content is on the server, with chapters, lock-screen controls and sleep timer.
+- **Kids view** with big tiles that children can't leave by accident.
+- Download single chapters (TeddyCloud 0.7.1+), or save a tonie to the phone for the road (needs https).
+- Installable as an app, light and dark mode, German and English, optional PIN.
+
+**Boxes and server**
+- Shows whether a box already has the current version of a tonie, and which figure was placed last (optional, reads TeddyCloud's log).
+- Volume, tap direction and LED per box, plus an evening schedule.
+- Old content stays until the new one is built and checked. Daily database backups, optional monthly updates with rollback.
+
+## Installation from a clone
+
+Use this if TeddyCloud's data is in folders on the host, or if you want the automatic updates. You need access to TeddyCloud's
+`library/`, `custom_img/` and `config/` folders and a Docker network that TeddyCloud is attached to. Runs fine on a Raspberry Pi 4.
 
 ```bash
 git clone https://github.com/AnselmJo/teddy-manager.git
 cd teddy-manager
 cp .env.example .env        # adjust TEDDYCLOUD_DATA, TEDDYCLOUD_NETWORK, PUBLIC_URL, PORT
-docker compose up -d --build
+docker compose pull && docker compose up -d
 ```
 
-Prefer a ready-made image (amd64 + arm64)? Set `IMAGE=ghcr.io/anselmjo/teddy-manager:latest` in `.env` and run
-`docker compose pull && docker compose up -d` instead of building.
-
-Open `http://<server>:8090/`.
+`docker network ls` shows the name for `TEDDYCLOUD_NETWORK`; for TeddyCloud's own compose file it is usually `teddycloud_default`.
+`.env.example` uses the ready-made image (amd64 and arm64). To build it yourself, set `IMAGE=` and run `docker compose up -d --build`.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -97,8 +87,7 @@ Open `http://<server>:8090/`.
 `tecnativa/docker-socket-proxy` with read-only container access (`CONTAINERS=1`, `POST=0`) on an internal network that
 only the manager can reach. If you don't want that, remove the service and set `TC_LOG_URL=`.
 
-If TeddyCloud uses **named volumes** instead of bind mounts, mount the same volumes into the manager
-(`library` → `/library`, `custom_img` → `/custom_img`, `config` → `/tc-config:ro`) in a `docker-compose.override.yml`.
+TeddyCloud may run without root (`PUID`/`PGID`): the manager gives its folders in the library to the same user.
 
 The manager only writes to `library/_teddy-manager/` and `custom_img/teddy-manager/`; it changes TeddyCloud content
 records and `tonies.custom.json` only for the tags you set up as custom tonies. Don't let another tool (e.g. a sync
@@ -182,7 +171,9 @@ Daily database backups are stored in `data/backups/`; the settings page also off
 
 ## Development
 
-Plain Python (FastAPI) and vanilla JavaScript – no frontend build step. Tests: `pip install -r requirements-dev.txt && pytest`.
+Plain Python (FastAPI) and vanilla JavaScript – no frontend build step. Tests (Python 3.12):
+`pip install -r requirements.txt -r requirements-dev.txt && pytest`. `tests/e2e/run.py` checks the whole way from upload to
+playback against a real TeddyCloud; CI runs it every week against the TeddyCloud release and its `develop` branch.
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 

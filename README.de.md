@@ -1,8 +1,26 @@
 # Teddy Manager
 
-
 Handy-Web-App fürs Heimnetz, mit der man **Custom-Tonies** (eigene Figuren mit NFC-Tag, z. B. gedruckte
 Traveltonie-Münzen) über TeddyCloud mit Liedern, Geschichten und Radiosendern befüllt.
+
+![Übersicht, Playlist, Bibliothek und Kinderansicht](docs/screenshots/overview-de.webp)
+
+## Installation
+
+Voraussetzung ist eine laufende TeddyCloud (ab 0.7.0) in Docker. Im Ordner mit TeddyClouds `docker-compose.yaml`:
+
+```bash
+curl -fL -o docker-compose.override.yml https://raw.githubusercontent.com/AnselmJo/teddy-manager/main/docker-compose.addon.yml
+docker compose up -d
+```
+
+Danach `http://<server>:8090/` am Handy öffnen. Später aktualisieren: `docker compose pull && docker compose up -d`.
+
+Das passt zu den Volumes aus TeddyClouds eigener Compose-Datei. Gibt es schon eine `docker-compose.override.yml`, den Dienst
+`teddy-manager` dort einfügen. Liegen TeddyClouds Daten in Ordnern statt in Volumes, die linke Seite der Volume-Zeilen anpassen
+oder das Repository klonen ([README.md](README.md#installation-from-a-clone), englisch).
+
+## Begriffe
 
 | Begriff | Bedeutung |
 |---|---|
@@ -403,8 +421,7 @@ dieselbe TAF, speichert der Teddy Manager seinen Eintrag ohne audio_id/hash (Ver
 
 Logs: `docker logs -f teddy-manager` oder `data/teddy-manager.log`.
 
-Übersetzungen: `static/i18n.js` (Deutsch, Englisch). Meldungen, die vom Server kommen (z. B. Fehlertexte von
-TeddyCloud), sind noch deutsch.
+Übersetzungen: `static/i18n.js` (Deutsch, Englisch), auch für Meldungen des Servers.
 
 ---
 

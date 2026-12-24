@@ -22,7 +22,7 @@ function icon(name, cls = "") {
   s.setAttribute("class", "ic " + cls);
   s.setAttribute("aria-hidden", "true");
   const u = document.createElementNS(SVGNS, "use");
-  u.setAttribute("href", `/static/vendor/icons.svg?v=16#i-${name}`);
+  u.setAttribute("href", `/static/vendor/icons.svg?v=17#i-${name}`);
   s.append(u);
   return s;
 }
@@ -82,7 +82,7 @@ async function api(path, opts = {}) {
   if (!r.headers.get("X-TM-Offline")) tcBanner(r.headers.get("X-TC"));
   const data = r.headers.get("content-type")?.includes("json") ? await r.json() : await r.text();
   if (!r.ok) {
-    const msg = (data && data.detail) || `${r.status}`;
+    const msg = srv((data && data.detail) || `${r.status}`);
     if (!opts.quiet) toast(typeof msg === "string" ? msg : "?", { err: true });
     throw new Error(msg);
   }
@@ -341,7 +341,11 @@ function showPin() {
     if (pin.length === 4) {
       const r = await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
       if (r.ok) { S.pinOpen = false; S.sheetClose = null; closeSheet(); if (S.afterPin) { kidsLeaving = true; location.hash = S.afterPin; S.afterPin = null; } else route(); }
-      else { pin = ""; dots.textContent = "○○○○"; toast(t("pinWrong"), { err: true }); }
+      else {
+        pin = ""; dots.textContent = "○○○○";
+        const e = r.status === 429 ? await r.json().catch(() => null) : null;
+        toast(e ? srv(e.detail) : t("pinWrong"), { err: true });
+      }
     }
   };
   const pad = h("div", { class: "pad" }, ..."123456789".split("").map((d) => h("button", { onclick: () => press(d) }, d)),
@@ -477,6 +481,8 @@ $("#settings-btn").addEventListener("click", () => (location.hash = "#einstellun
 
 function applyLangStatic() {
   document.documentElement.lang = LANG;
+  $("#back").setAttribute("aria-label", t("back"));
+  $("#settings-btn").setAttribute("aria-label", t("settings"));
   document.querySelectorAll("#tabs a").forEach((a) => (a.querySelector(".tl").textContent = t(a.dataset.tab === "bibliothek" ? "library" : a.dataset.tab)));
 }
 
@@ -710,8 +716,8 @@ function renderStatus() {
   }
   if (BUSY.includes(x.status)) {
     cls = "busy"; ic = h("span", { class: "spin" });
-    text = x.status === "building" ? dot(t("stBuilding"), x.status_msg) : t("stQueued");
-  } else if (x.status === "error") { cls = "err"; ic = icon("triangle-alert"); text = x.status_msg; }
+    text = x.status === "building" ? dot(t("stBuilding"), srv(x.status_msg)) : t("stQueued");
+  } else if (x.status === "error") { cls = "err"; ic = icon("triangle-alert"); text = srv(x.status_msg); }
   else if (x.status === "empty") { cls = "warn"; ic = icon("circle"); text = t("stEmpty"); }
 
   // Alles gut: eine schmale Zeile („Aktuell · auf der Box“), nur Probleme bekommen mehr Platz
@@ -1083,7 +1089,7 @@ async function viewLibrary(params) {
       e.preventDefault();
       if (!link.value.trim()) return;
       const r = await api("/api/import/web", { method: "POST", json: { text: link.value } });
-      link.value = ""; toast(r.message); viewLibrary();
+      link.value = ""; toast(srv(r.message)); viewLibrary();
     } }, link, h("button", { class: "btn", type: "button", "aria-label": t("ytSearch"), onclick: openYtSearch }, icon("search")),
       h("button", { class: "btn primary", type: "submit", "aria-label": t("importStart") }, icon("download")));
   })() : "";
@@ -1163,7 +1169,7 @@ function renderNewArea(jobs, fresh) {
       h("div", { class: "thumb" }, j.status === "running" ? h("span", { class: "spin" }) : icon(j.status === "error" ? "triangle-alert" : j.kind === "playlist" ? "list-music" : "square-play")),
       h("div", { class: "main" }, h("div", { class: "t" }, p && p.title ? p.title : j.ref),
         h("div", { class: "s" + (j.status === "error" ? " err-text" : "") },
-          dot(t(JOB_LABEL[j.status]), j.status === "confirm" && p ? t("playlistAsk", { n: p.count }) : j.step, j.error))),
+          dot(t(JOB_LABEL[j.status]), j.status === "confirm" && p ? t("playlistAsk", { n: p.count }) : srv(j.step), srv(j.error)))),
       j.status === "confirm" ? h("div", { class: "confirm-btns" },
         h("button", { class: "btn small-btn", onclick: async () => {
           const r = await api(`/api/import/jobs/${j.id}/confirm`, { method: "POST", json: { kind: "lied" } }); toast(`+${r.queued}`); viewLibrary();
@@ -1213,7 +1219,7 @@ function ytTrackRow(x, sub = "") {
   const dl = h("button", { class: "row-btn", "aria-label": t("importStart"), onclick: async (e) => {
     e.stopPropagation();
     const r = await api("/api/yt/import", { method: "POST", json: { videoId: x.videoId } });
-    dl.replaceChildren(icon("check")); dl.disabled = true; toast(r.message);
+    dl.replaceChildren(icon("check")); dl.disabled = true; toast(srv(r.message));
   } }, icon("download"));
   return h("li", { class: "row" }, x.thumb ? thumb(x.thumb, "music") : "",
     h("div", { class: "main" }, h("div", { class: "t" }, x.title),
@@ -1227,7 +1233,7 @@ async function openYtAlbum(a) {
   const info = await api(`/api/yt/album/${a.browseId}`);
   const load = (asStory) => async () => {
     const r = await api("/api/yt/import", { method: "POST", json: { browseId: a.browseId, as_story: asStory } });
-    closeSheet(); toast(r.message); viewLibrary();
+    closeSheet(); toast(srv(r.message)); viewLibrary();
   };
   const total = info.tracks.reduce((n, x) => n + (x.duration || 0), 0);
   if (!info.tracks.length) {
@@ -1334,7 +1340,7 @@ async function doUpload(files, progress, album) {
     if (album) { f.append("album", album); f.append("album_pos", i); }
     try {
       const { results } = await api("/api/media", { method: "POST", form: f });
-      for (const r of results) r.status === "neu" ? ok++ : r.status === "doppelt" ? dup++ : bad.push(`${r.name}: ${r.message}`);
+      for (const r of results) r.status === "neu" ? ok++ : r.status === "doppelt" ? dup++ : bad.push(`${r.name}: ${srv(r.message)}`);
     } catch (e) { bad.push(files[i].name); }
   }
   progress.replaceChildren();
@@ -1599,7 +1605,7 @@ async function openPodcast(id) {
   const sel = h("select", { onchange: (e) => patch({ tonie_id: e.target.value ? +e.target.value : null }) }, ...(await tonieOptions(p.tonie ? p.tonie.id : null)));
   openSheet(p.title,
     h("div", { class: "row" }, thumb(p.image, "podcast"), h("div", { class: "main muted small" },
-      dot(p.author, `${p.count} ${t("episodes")}`), p.error ? h("div", { class: "err-text" }, p.error) : "")),
+      dot(p.author, `${p.count} ${t("episodes")}`), p.error ? h("div", { class: "err-text" }, srv(p.error)) : "")),
     h("label", { class: "field" }, t("onTonie"), sel),
     h("div", { class: "lbl" }, t("keepN")), segChoice([[3, "3"], [5, "5"], [10, "10"], [20, "20"]], p.keep, (v) => patch({ keep: v })),
     h("div", { class: "lbl" }, t("order")), segChoice([[true, t("newestFirst")], [false, t("oldestFirst")]], p.newest_first, (v) => patch({ newest_first: v })),
@@ -1696,7 +1702,7 @@ async function viewTeddyCloud(st, untested) {
   const status = h("div", { class: "card" },
     h("p", {}, icon(st.teddycloud ? "circle-check" : "triangle-alert"), " ",
       st.teddycloud ? `${t("connected")} · ${st.tc_version}` : c.auth ? t("tcAuthBanner") : t("offline")),
-    !st.teddycloud && c.error ? h("p", { class: "muted small" }, c.error) : "",
+    !st.teddycloud && c.error ? h("p", { class: "muted small" }, srv(c.error)) : "",
     !st.teddycloud ? h("p", { class: "muted small" }, t("tcRetryText")) : "",
     untested ? h("p", { class: "warn-text small" }, t("untested", { x: st.tc_version })) : "");
   show("einstellungen", status,
@@ -1832,7 +1838,7 @@ async function viewImportSettings() {
   if (!s.enabled) return show("einstellungen", intro, h("div", { class: "card" }, onoff));
   const stx = s.status || {};
   const status = h("p", { class: "small " + (stx.ok === false ? "warn-text" : "muted") },
-    s.ready ? dot(`yt-dlp ${stx.ytdlp || "?"}`, stx.message || "") : (stx.updating ? t("updating") : stx.message || t("updating")));
+    s.ready ? dot(`yt-dlp ${stx.ytdlp || "?"}`, srv(stx.message) || "") : (stx.updating ? t("updating") : srv(stx.message) || t("updating")));
   const tokenEl = h("code", { class: "token" }, s.token);
   const sb = h("div", { class: "chips wrap" }, ...s.sb_all.map((c) => h("button", { class: "chip" + (s.yt_sb_categories.includes(c) ? " on" : ""), onclick: async (e) => {
     const set = new Set(s.yt_sb_categories); set.has(c) ? set.delete(c) : set.add(c);
@@ -1946,7 +1952,7 @@ async function viewCategories() {
     h("p", { class: "muted small" }, t("catOrder")),
     h("p", { class: "small" }, busy ? h("span", { class: "spin" }) : icon("check", "sm"), " ",
       busy ? t("catRunning", { n: st.pending }) : t("catStatus", { n: st.total - st.none, total: st.total })),
-    st.error ? h("p", { class: "warn-text small" }, t("aiError"), ": ", st.error) : "",
+    st.error ? h("p", { class: "warn-text small" }, t("aiError"), ": ", srv(st.error)) : "",
     btn("refresh-cw", t("catRerun"), async () => { await api("/api/categories/run", { method: "POST" }); toast(t("catRerunStarted")); viewCategories(); }));
   const chat = chatCard(prompt);
   const url = h("input", { type: "url", value: ai.url, placeholder: "http://mein-pc:11434", autocomplete: "off" });
@@ -2168,6 +2174,7 @@ async function viewHistory() {
     S.term = st.term; S.termPlural = st.term_plural;
     let stored = null; try { stored = localStorage.getItem("tm_lang"); } catch (e) { /* egal */ }
     if (!stored && st.lang && I18N[st.lang]) LANG = st.lang;
+    if (!st.lang) api("/api/settings/lang", { method: "POST", json: { lang: LANG, initial: true }, quiet: true }).catch(() => {});
   } catch (e) { /* offline */ }
   applyLangStatic();
   route();

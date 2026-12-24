@@ -90,3 +90,15 @@ def test_version_gate(monkeypatch):
     assert main._tc_at_least(0, 7, 1)
     monkeypatch.setitem(tc.STATE, "version", None)
     assert not main._tc_at_least(0, 7, 1)
+
+
+def test_unknown_tag_is_empty_and_errors_have_no_html(monkeypatch):
+    page = "<!doctype html>\n<html><body><h2>Error</h2></body></html>"
+    codes = {"code": 404}
+    monkeypatch.setattr(tc, "request", lambda *a, **k: httpx.Response(codes["code"], text=page))
+    assert tc.tag_info("e0040350ffff0001") == {}
+    codes["code"] = 500
+    for call in (lambda: tc.tag_info("e0040350ffff0001"), tc.reload_tonies):
+        with pytest.raises(tc.TCError) as e:
+            call()
+        assert "HTTP 500" in str(e.value) and "<" not in str(e.value)

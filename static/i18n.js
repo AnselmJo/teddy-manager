@@ -301,9 +301,62 @@ const I18N = {
 const LANGS = { de: "Deutsch", en: "English" };
 let LANG = (() => { try { return localStorage.getItem("tm_lang") || ""; } catch (e) { return ""; } })()
   || (navigator.language || "de").slice(0, 2);
-if (!I18N[LANG]) LANG = "de";
+if (!I18N[LANG]) LANG = "en";
 function t(key, vars = {}) {
   let s = (I18N[LANG] && I18N[LANG][key]) || I18N.de[key] || key;
   for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, v);
   return s;
+}
+
+/* Meldungen des Servers kommen auf Deutsch; hier die englische Fassung. Teilweise Ersetzung, damit auch zusammengesetzte
+   Meldungen („… Neuer Versuch in 1 Minute.“) passen. Längere Texte vor kürzeren. tests/test_i18n.py prüft auf Lücken. */
+const SERVER_EN = [
+  [/Neuer Versuch in 1 Minute\./, "Trying again in 1 minute."], [/Neuer Versuch in (\d+) min/, "Trying again in $1 min"],
+  [/^(\d+) Titel eingereiht/, "$1 tracks queued"], [/Abspielen nicht möglich/, "Cannot be played"],
+  [/^Abgelaufen\./, "Expired."], [/^Adresse muss mit (\S+) oder (\S+) beginnen/, "The address has to start with $1 or $2"],
+  [/^Adresse und Modell fehlen/, "Address and model are missing"], [/^Aktuell$/, "Up to date"],
+  [/^Album nicht gefunden/, "Album not found"], [/^Album nicht ladbar/, "Album could not be loaded"], [/^Album ohne Titel\./, "The album has no tracks."],
+  [/^Altersbeschränkt – Cookies nötig/, "Age-restricted – needs cookies"],
+  [/^Anmeldung bei TeddyCloud fehlgeschlagen/, "Login to TeddyCloud failed"], [/^Antwort enthält kein JSON/, "The answer contains no JSON"],
+  [/^Antwort enthält keine Lieder/, "The answer contains no songs"], [/^Antwort fehlt/, "Answer missing"],
+  [/^Die Antwort enthält kein passendes JSON\./, "The answer contains no suitable JSON."],
+  [/^Auf vorherige Version zurückgesetzt/, "Went back to the previous version"], [/^Bauen fehlgeschlagen/, "Build failed"],
+  [/^Bereitet auf/, "Preparing"], [/^Bild nicht geladen \(Internet\?\)\./, "Picture could not be loaded (internet?)."],
+  [/^Bild nicht lesbar\./, "Picture could not be read."], [/^Bild zu groß\./, "Picture too large."], [/^Bild\?/, "Picture?"],
+  [/^Bitte den Hinweis bestätigen\./, "Please confirm the notice."], [/^Datei für „(.*)“ fehlt\./, "The file for “$1” is missing."],
+  [/Datei nicht lesbar\./, "File could not be read."], [/^Datei\?/, "File?"], [/Die Datei enthält keine Tonspur\./, "The file has no audio track."],
+  [/^Die gebaute TAF ist ungültig \(Header-Prüfung fehlgeschlagen\)\./, "The built TAF is invalid (header check failed)."],
+  [/^Einrichtung fehlgeschlagen/, "Setup failed"], [/^Einstellung (\S+) nicht übernommen \(gesetzt (.*), gelesen (.*)\)/, "Setting $1 was not accepted (set $2, read $3)"],
+  [/^Eintrag konnte nicht gelöscht werden/, "Entry could not be deleted"],
+  [/^Einzelne Kapitel brauchen TeddyCloud (\S+) oder neuer\./, "Single chapters need TeddyCloud $1 or newer."],
+  [/^Farbe\?/, "Colour?"], [/^Feed nicht lesbar/, "Feed could not be read"], [/^Feed-Adresse\?/, "Feed address?"],
+  [/Kein RSS-Feed/, "Not an RSS feed"], [/^Fehler: /, "Error: "], [/Token ungültig – Shortcut neu einrichten/, "Invalid token – set up the shortcut again"],
+  [/^Fertig$/, "Done"], [/^Höchstens (\d+) Kapitel pro Tonie möglich/, "At most $1 chapters per tonie"], [/^Max\. (\d+) Kapitel/, "At most $1 chapters"],
+  [/^Import fehlgeschlagen \(Details im Log\)/, "Import failed (details in the log)"],
+  [/Import ist ausgeschaltet \(Teddy Manager: Einstellungen\)/, "Import is switched off (Teddy Manager: settings)"],
+  [/Import ist ausgeschaltet\./, "Import is switched off."], [/^Import läuft bereits/, "Import is already running"],
+  [/^KI antwortet nicht passend/, "The AI gives no usable answer"], [/^Kapitelzahl stimmt nicht: (\d+) statt (\d+)\./, "Wrong number of chapters: $1 instead of $2."],
+  [/^Kapitel\?/, "Chapter?"], [/^Kategorie\?/, "Category?"], [/^Kein Inhalt auf dem Server\./, "No content on the server."],
+  [/Kein YouTube-Link erkannt/, "No YouTube link found"], [/^Kein YouTube-Titel\./, "Not a YouTube track."], [/^Keine Kapitel\./, "No chapters."],
+  [/^Keine Kategorien/, "No categories"], [/^Keine Verbindung zu YouTube/, "No connection to YouTube"],
+  [/^Keine YouTube-cookies\.txt\./, "Not a YouTube cookies.txt."], [/^Keine andere Version bekannt\./, "No other version known."],
+  [/^Keine vorherige Version vorhanden\./, "There is no previous version."], [/^Kodieren fehlgeschlagen/, "Encoding failed"],
+  [/^Livestream – nicht unterstützt/, "Livestream – not supported"], [/^Lädt$/, "Loading"], [/^PIN falsch\./, "Wrong PIN."], [/^PIN: 4 Ziffern/, "PIN: 4 digits"],
+  [/^Playlist ist leer oder nicht verfügbar/, "The playlist is empty or not available"], [/^Premiere – noch nicht verfügbar/, "Premiere – not available yet"],
+  [/^Prüfe Video/, "Checking video"], [/^Schon angelegt\./, "Already set up."], [/Schon in der Bibliothek/, "Already in the library"],
+  [/^Schon vorhanden/, "Already there"], [/^Suche nicht möglich \(Internet\?\)/, "Search not possible (internet?)"], [/^Suche nicht möglich/, "Search not possible"],
+  [/TeddyCloud verlangt eine Anmeldung – Benutzer und Passwort in den Einstellungen hinterlegen\./, "TeddyCloud asks for a login – enter user and password in the settings."],
+  [/TeddyCloud nicht erreichbar/, "TeddyCloud unreachable"], [/^TeddyCloud-Verbindung/, "TeddyCloud connection"], [/^Titel\?/, "Track?"],
+  [/^Tonie nicht gefunden\./, "Tonie not found."], [/^Update fehlgeschlagen – vorherige Version bleibt aktiv/, "Update failed – the previous version stays active"],
+  [/^YouTube hat etwas geändert – Update läuft/, "YouTube changed something – updating"], [/^Update läuft/, "Updating"],
+  [/^Video nicht verfügbar/, "Video not available"], [/^Wert\?/, "Value?"], [/^Wird vorbereitet…/, "Preparing…"],
+  [/^YouTube verlangt eine Anmeldung \(Bot-Schutz\) – später erneut oder cookies\.txt hinterlegen/, "YouTube asks for a login (bot protection) – try again later or add a cookies.txt"],
+  [/^Zahl\?/, "Number?"], [/^Zeit\?/, "Time?"], [/^Zeitüberschreitung/, "Timed out"], [/^Zu lang \((\d+) min, Grenze (\d+) min\)/, "Too long ($1 min, limit $2 min)"],
+  [/^Zu viele Versuche\. Bitte (\d+) s warten\./, "Too many attempts. Please wait $1 s."],
+  [/^tonies\.custom\.json konnte nicht geschrieben werden/, "tonies.custom.json could not be written"],
+  [/^ytmusicapi lässt sich nicht laden/, "ytmusicapi cannot be loaded"],
+];
+function srv(msg) {
+  if (LANG === "de" || typeof msg !== "string") return msg;
+  return SERVER_EN.reduce((s, [re, en]) => s.replace(re, en), msg);
 }

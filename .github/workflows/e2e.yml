@@ -1,0 +1,64 @@
+name: TeddyCloud
+# Installs Teddy Manager next to a real TeddyCloud the way the README describes and runs tests/e2e/run.py against it.
+# Weekly as well, to notice early when something changes in TeddyCloud's develop branch.
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  e2e:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: ${{ matrix.tag != 'latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: release, tag: latest, puid: "" }
+          - { name: develop, tag: develop, puid: "" }
+          - { name: develop without root, tag: develop, puid: "1000" }
+    env:
+      TEDDY_MANAGER_IMAGE: teddy-manager:ci
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t teddy-manager:ci .
+      - name: TeddyCloud's own compose file plus the add-on
+        run: |
+          mkdir ../tc && cd ../tc
+          curl -fsSLO https://raw.githubusercontent.com/toniebox-reverse-engineering/teddycloud/develop/docker/docker-compose.yaml
+          sed -i 's#teddycloud:latest#teddycloud:${{ matrix.tag }}#' docker-compose.yaml
+          cp "$GITHUB_WORKSPACE/docker-compose.addon.yml" docker-compose.override.yml
+          if [ -n "${{ matrix.puid }}" ]; then
+            sed -i 's/^    restart: unless-stopped/    environment: {PUID: ${{ matrix.puid }}, PGID: ${{ matrix.puid }}}\n    restart: unless-stopped/' docker-compose.yaml
+          fi
+          docker compose config --quiet
+      # the first start of TeddyCloud creates RSA keys, which can take many minutes
+      - uses: actions/cache@v4
+        id: certs
+        with:
+          path: certs-cache
+          key: teddycloud-certs-1
+      - name: Reuse the certificates
+        if: steps.certs.outputs.cache-hit == 'true'
+        run: docker volume create tc_certs && docker run --rm -v tc_certs:/c -v "$PWD/certs-cache:/in:ro" teddy-manager:ci tar xf /in/certs.tar -C /c
+      - name: Start
+        run: |
+          cd ../tc && docker compose up -d
+          for i in $(seq 1 240); do
+            docker compose exec -T teddy-manager python -c "import json,urllib.request as u,sys; sys.exit(not json.load(u.urlopen('http://127.0.0.1:8000/api/health?tc=1'))['tc_ok'])" 2>/dev/null && exit 0
+            sleep 5
+          done
+          exit 1
+      - name: End-to-end check
+        run: cd ../tc && docker compose exec -T teddy-manager python - http://127.0.0.1:8000 < "$GITHUB_WORKSPACE/tests/e2e/run.py"
+      - name: Keep the certificates
+        if: steps.certs.outputs.cache-hit != 'true'
+        run: mkdir -p certs-cache && docker run --rm -v tc_certs:/c:ro -v "$PWD/certs-cache:/out" teddy-manager:ci tar cf /out/certs.tar -C /c .
+      - name: Logs
+        if: failure()
+        run: cd ../tc && docker compose logs --tail 150

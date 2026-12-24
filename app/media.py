@@ -8,6 +8,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import shutil
 import struct
 import subprocess
@@ -31,8 +32,38 @@ def slugify(text, maxlen=60):
     return (s[:maxlen].strip("-")) or "titel"
 
 
+def make_dir(path):
+    """Ordner in TeddyClouds Library anlegen und dem Besitzer der Library geben: TeddyCloud kann ohne Root-Rechte laufen
+    (PUID/PGID) und schreibt die fertige TAF selbst in unseren Ordner."""
+    os.makedirs(path, exist_ok=True)
+    if os.geteuid() != 0 or not (path + "/").startswith(config.TM_DIR + "/"):
+        return
+    try:
+        lib = os.stat(config.LIB_DIR)
+        while path.startswith(config.TM_DIR):
+            st = os.stat(path)
+            if (st.st_uid, st.st_gid) != (lib.st_uid, lib.st_gid):
+                os.chown(path, lib.st_uid, lib.st_gid)
+            path = os.path.dirname(path)
+    except OSError as e:
+        log.warning("Besitzer von %s nicht änderbar: %s", path, e)
+
+
+def tmp_for(dst):
+    """Eindeutiger Name für die noch unfertige Datei – zwei Vorgänge können dieselbe Datei gleichzeitig erzeugen."""
+    root, ext = os.path.splitext(dst)
+    return os.path.join(os.path.dirname(root), f".{os.path.basename(root)}-{secrets.token_hex(4)}.tmp{ext}")
+
+
+def discard(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 def unique_path(directory, slug, ext):
-    os.makedirs(directory, exist_ok=True)
+    make_dir(directory)
     cand, n = os.path.join(directory, slug + ext), 2
     while os.path.exists(cand):
         cand = os.path.join(directory, f"{slug}-{n}{ext}")
@@ -269,7 +300,7 @@ def store_image(raw, source, label=""):
         return existing["id"]
     os.makedirs(config.IMG_DIR, exist_ok=True)
     fname = sha[:20] + ".webp"
-    tmp = os.path.join(config.IMG_DIR, "." + fname)
+    tmp = tmp_for(os.path.join(config.IMG_DIR, fname))
     with open(tmp, "wb") as f:
         f.write(data)
     os.replace(tmp, os.path.join(config.IMG_DIR, fname))
@@ -324,7 +355,7 @@ def coin_image(hex_color):
     d.arc([cx - irx, top_cy - iry, cx + irx, top_cy + iry], start=20, end=160, fill=_shade(rgb, 1.25), width=int(S * 0.008))
     img = img.resize((512, 512), Image.LANCZOS)
     os.makedirs(config.IMG_DIR, exist_ok=True)
-    tmp = os.path.join(config.IMG_DIR, "." + fname)
+    tmp = tmp_for(path)
     img.save(tmp, "WEBP", quality=90, method=4)
     os.replace(tmp, path)
     return fname
@@ -345,7 +376,7 @@ def prepare_unit(media_row, start, end, loudnorm, cuts=(), gain=None):
     dst = os.path.join(config.LIB_DIR, rel)
     if os.path.exists(dst):
         return rel
-    os.makedirs(config.UNITS_DIR, exist_ok=True)
+    make_dir(config.UNITS_DIR)
     args, stdin = open_input(config.media_abs(media_row["path"]))
     filters = []
     if start is not None or end is not None:
@@ -374,10 +405,13 @@ def prepare_unit(media_row, start, end, loudnorm, cuts=(), gain=None):
                 length = (end if end is not None else media_row["duration"]) - (start or 0) - sum(b - a for a, b in cuts)
             filters.append(f"afade=t=out:st={max(0, length - 8):.2f}:d=8")
     filt = ["-af", ",".join(filters)] if filters else []
-    tmp = dst + ".tmp.flac"
+    tmp = tmp_for(dst)
     try:
         _run(["ffmpeg", "-hide_banner", "-v", "error", "-y", *args, "-vn", *filt,
               "-ar", "48000", "-ac", "2", "-c:a", "flac", tmp], timeout=3600, stdin=stdin)
+    except BaseException:
+        discard(tmp)
+        raise
     finally:
         if stdin:
             stdin.close()
@@ -393,7 +427,7 @@ def preview(media_row, start, end, cuts):
     if os.path.exists(dst):
         os.utime(dst)
         return dst
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    make_dir(os.path.dirname(dst))
     filters = []
     if start is not None or end is not None:
         filters.append("atrim=" + ":".join(x for x in (f"start={start:.3f}" if start is not None else "",
@@ -402,10 +436,13 @@ def preview(media_row, start, end, cuts):
         filters.append("aselect='not(" + "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in cuts) + ")'")
     filters.append("asetpts=N/SR/TB")
     args, stdin = open_input(config.media_abs(media_row["path"]))
-    tmp = dst + ".tmp.ogg"
+    tmp = tmp_for(dst)
     try:
         _run(["ffmpeg", "-hide_banner", "-v", "error", "-y", *args, "-vn", "-af", ",".join(filters),
               "-c:a", "libopus", "-b:a", "96k", tmp], timeout=1800, stdin=stdin)
+    except BaseException:
+        discard(tmp)
+        raise
     finally:
         if stdin:
             stdin.close()

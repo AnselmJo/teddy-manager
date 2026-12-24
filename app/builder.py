@@ -175,7 +175,7 @@ def build(t, units):
             inputs.append(m["path"])
 
     set_status(t["id"], "building", f"TAF ({len(units)})")
-    os.makedirs(config.BUILD_DIR, exist_ok=True)
+    media.make_dir(config.BUILD_DIR)
     tmp_name = f".tmp-{t['uid']}-{int(time.time() * 1000)}.taf"
     tmp_abs = os.path.join(config.BUILD_DIR, tmp_name)
     try:

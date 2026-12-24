@@ -2,6 +2,30 @@
 
 All notable changes to Teddy Manager. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.1.2
+
+**New**
+
+- Installation with a single file next to TeddyCloud's own compose file (`docker-compose.addon.yml`), no clone and no settings
+  needed. The previous way did not fit TeddyCloud's default setup with named volumes.
+- The app starts in the language of the browser (German or English, English for all others). Messages from the server, such as
+  errors while building, are now shown in English too.
+
+**Fixed**
+
+- Setting up a tonie could fail with “Internal Server Error” when its default picture was created twice at the same time.
+- A tag TeddyCloud does not know, for example after reinstalling TeddyCloud, no longer keeps a tonie in the error state; it is
+  created again.
+- Building works when TeddyCloud runs without root (`PUID`/`PGID`).
+- Single chapters can be downloaded with development builds of TeddyCloud (version `vX.X.X`).
+- After five wrong PINs you have to wait before the next try.
+- If TeddyCloud is unreachable while playing or loading chapters, the app says so.
+
+**Development**
+
+- CI installs Teddy Manager next to the TeddyCloud release and its `develop` branch, also without root, and checks everything
+  from upload to playback.
+
 ## 0.1.1
 
 **TeddyCloud connection and updates**
