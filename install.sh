@@ -7,22 +7,25 @@
 # It asks Docker which folders, volumes and network your TeddyCloud container uses, writes ./teddy-manager/docker-compose.yml
 # with exactly those and starts it. TeddyCloud's container and settings are not changed. Running it again is safe: it asks before replacing.
 #
-# Options (all optional):  sh install.sh [-y] [-c teddycloud-container] [-p port] [-d folder]
+# Options (all optional):  sh install.sh [-y] [-c teddycloud-container] [-p port] [-s https-port] [-d folder]
 #   -y  don't ask        -n  only write the file, don't start
+#   -l  leave out the helper service (it reads TeddyCloud's log for "last placed" and installs updates from the app; it needs Docker's socket)
+#
+# Remove everything again: uninstall.sh
 set -eu
 
 IMAGE=${TEDDY_MANAGER_IMAGE:-ghcr.io/anselmjo/teddy-manager:latest}
-PORT=8090; DIR=teddy-manager; TC=; YES=; START=1
-while getopts "yc:p:d:nh" o; do
+PORT=; SPORT=; DIR=teddy-manager; TC=; YES=; START=1; HELPER=1
+while getopts "yc:p:s:d:nlh" o; do
   case $o in
-    y) YES=1 ;; c) TC=$OPTARG ;; p) PORT=$OPTARG ;; d) DIR=$OPTARG ;; n) START= ;;
-    *) sed -n '2,12p' "$0"; exit 2 ;;
+    y) YES=1 ;; c) TC=$OPTARG ;; p) PORT=$OPTARG ;; s) SPORT=$OPTARG ;; l) HELPER= ;; d) DIR=$OPTARG ;; n) START= ;;
+    *) sed -n '2,15p' "$0"; exit 2 ;;
   esac
 done
 case ${LANG:-} in de*) DE=1 ;; *) DE= ;; esac
 say() { if [ -n "$DE" ]; then echo "$2"; else echo "$1"; fi; }
 die() { say "$1" "$2" >&2; exit 1; }
-case $PORT in ''|*[!0-9]*) die "The port has to be a number." "Der Port muss eine Zahl sein." ;; esac
+case $PORT$SPORT in *[!0-9]*) die "The port has to be a number." "Der Port muss eine Zahl sein." ;; esac
 
 command -v docker >/dev/null || die "Docker was not found on this machine." "Docker wurde auf diesem Gerät nicht gefunden."
 docker info >/dev/null 2>&1 || die "Docker can't be used. Is it running? Otherwise try: sudo sh install.sh" \
@@ -79,12 +82,27 @@ if docker ps -a --format '{{.Names}}' | grep -qx teddy-manager && ! [ -f "$DIR/d
     "Es gibt schon einen Container namens teddy-manager. Zum Aktualisieren in seinem Ordner: docker compose pull && docker compose up -d"
 fi
 
+# ---- free ports (the ones of an existing Teddy Manager count as free)
+taken() {
+  docker ps --format '{{.Names}} {{.Ports}}' | grep -v '^teddy-manager ' | grep -q ":$1->" && return 0
+  docker port teddy-manager 2>/dev/null | grep -q ":$1\$" && return 1
+  command -v curl >/dev/null || return 1
+  curl -s -o /dev/null -m 2 "http://127.0.0.1:$1/" && return 0
+  [ $? -ne 7 ]        # 7 = nobody is listening
+}
+free() { p=$1; while taken "$p"; do p=$((p + 1)); done; echo "$p"; }
+if [ -n "$PORT" ] && taken "$PORT"; then die "Port $PORT is already in use." "Port $PORT ist schon belegt."; fi
+PORT=${PORT:-$(free 8090)}
+SPORT=${SPORT:-$(free 8490)}
+
 # ---- write the compose file
 vol() { # <"type source"> <target> [:ro]
   [ -n "$1" ] || return 0
   [ "${1%% *}" = bind ] && echo "      - {type: bind, source: \"${1#* }\", target: $2${3:+, read_only: true}}" || echo "      - tc-${2#/}:$2${3:+:ro}"
 }
 ext() { [ "${1%% *}" = volume ] && printf '  tc-%s:\n    external: true\n    name: "%s"\n' "$2" "${1#* }" || true; }
+SOCK=$(docker context inspect -f '{{.Endpoints.docker.Host}}' 2>/dev/null || true)
+case $SOCK in unix:///run/user/*|unix:///var/run/*) SOCK=${SOCK#unix://} ;; *) SOCK=/var/run/docker.sock ;; esac      # rootless Docker has its own
 FILE=$(
   cat <<YAML
 # Written by install.sh for the TeddyCloud container "$TC". Update: docker compose pull && docker compose up -d
@@ -93,13 +111,15 @@ services:
   teddy-manager:
     container_name: teddy-manager
     image: $IMAGE
-    ports: ["$PORT:8000"]
+    ports: ["$PORT:8000", "$SPORT:8443"]      # http, https
     environment:
       TC_URL: $URL
       TC_WEB_URL: "${WEB:+${HOSTIP:+https://$HOSTIP:$WEB}}"
       PUBLIC_PORT: $PORT
+      PUBLIC_HTTPS_PORT: $SPORT
       TZ: ${TZ:-$(cat /etc/timezone 2>/dev/null || echo Europe/Berlin)}
       ALLOWED_HOSTS: ""      # only for your own domain name, e.g. teddy.example.com
+$([ -z "$HELPER" ] || echo "      TC_LOG_URL: http://teddy-manager-logs:2375/containers/$TC/logs")
     volumes:
       - data:/data
 $(vol "$LIB" /library)
@@ -110,14 +130,34 @@ $(vol "$PLUG" /plugins)
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     restart: unless-stopped
-$([ -n "$NET" ] && echo "    networks: [teddycloud]" || echo "    extra_hosts: [\"host.docker.internal:host-gateway\"]")
+    networks: [${NET:+teddycloud, }${HELPER:+logs, }default]
+$([ -n "$NET" ] || echo "    extra_hosts: [\"host.docker.internal:host-gateway\"]")
+$([ -z "$HELPER" ] || cat <<SVC
+  # The only service that may talk to Docker. It can do two things: give out the log of "$TC" (for "last placed")
+  # and install a new version of Teddy Manager when you ask for it in the app. Not reachable from your network.
+  teddy-manager-logs:
+    container_name: teddy-manager-logs
+    image: $IMAGE
+    command: ["python", "-m", "app.helper"]
+    environment: {TEDDYCLOUD_CONTAINER: "$TC"}
+    volumes: ["$SOCK:/var/run/docker.sock"]
+    networks: [logs]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck: {disable: true}
+    restart: unless-stopped
+SVC
+)
 volumes:
   data:
 $(ext "$LIB" library)
 $(ext "$IMG" custom_img)
 $(ext "$CFG" tc-config)
 $(ext "$PLUG" plugins)
-$([ -n "$NET" ] && printf 'networks:\n  teddycloud:\n    external: true\n    name: "%s"\n' "$NET")
+networks:
+  default:
+$([ -z "$HELPER" ] || printf '  logs:\n    internal: true\n')
+$([ -z "$NET" ] || printf '  teddycloud:\n    external: true\n    name: "%s"\n' "$NET")
 YAML
 )
 FILE=$(echo "$FILE" | grep .)
@@ -126,6 +166,8 @@ say "TeddyCloud: $TC" "TeddyCloud: $TC"
 echo "  library     ${LIB#* }"; echo "  custom_img  ${IMG:+${IMG#* }}"; echo "  config      ${CFG:+${CFG#* }}"; echo "  network     ${NET:-$MODE}"
 say "Teddy Manager will be set up in $DIR/ on port $PORT. TeddyCloud's container and settings are not changed." \
   "Der Teddy Manager kommt nach $DIR/ und läuft auf Port $PORT. Container und Einstellungen von TeddyCloud bleiben unverändert."
+[ -z "$HELPER" ] || say "A second small service gets access to Docker: it reads TeddyCloud's log and installs updates, nothing else (leave out: -l)." \
+  "Ein zweiter kleiner Dienst bekommt Zugang zu Docker: Er liest TeddyClouds Log und installiert Updates, sonst nichts (weglassen: -l)."
 [ -z "$PLUG" ] || say "TeddyCloud's menu gets an entry “Teddy Manager”." "Im Menü der TeddyCloud erscheint ein Eintrag „Teddy Manager“."
 if [ -z "$YES" ]; then
   if [ -f "$DIR/docker-compose.yml" ]; then say "$DIR/docker-compose.yml exists and will be replaced (copy: docker-compose.yml.bak)." \
@@ -147,3 +189,4 @@ until [ "$(docker inspect -f '{{.State.Running}}' teddy-manager 2>/dev/null)" = 
   sleep 1
 done
 say "Done. Open http://${HOSTIP:-<address of this machine>}:$PORT in your browser." "Fertig. Im Browser öffnen: http://${HOSTIP:-<Adresse dieses Geräts>}:$PORT"
+if [ -n "$HOSTIP" ] && command -v qrencode >/dev/null; then qrencode -t ANSIUTF8 "http://$HOSTIP:$PORT"; fi

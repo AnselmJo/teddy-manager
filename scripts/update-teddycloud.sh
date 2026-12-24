@@ -37,6 +37,11 @@ if ! [ -w data ]; then
   exit 1
 fi
 if [ "${1:-}" = "--auto" ]; then
+  # Teddy Manager entfernt, aber der Cron-Eintrag noch da: nichts anfassen und den Eintrag löschen
+  if ! docker container inspect teddy-manager >/dev/null 2>&1; then
+    crontab -l 2>/dev/null | grep -vF "# teddy-manager autoupdate" | crontab - || true
+    exit 0
+  fi
   exec >>data/update.log 2>&1
   echo; echo "#### $(date '+%Y-%m-%d %H:%M') TeddyCloud (automatisch)"
 fi

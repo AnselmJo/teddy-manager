@@ -8,11 +8,13 @@ services:
     image: ${TEDDY_MANAGER_IMAGE:-ghcr.io/anselmjo/teddy-manager:latest}
     ports:
       - "${TEDDY_MANAGER_PORT:-8090}:8000"
+      - "${TEDDY_MANAGER_HTTPS_PORT:-8490}:8443"      # needed to install the app on a phone, see "Secure connection" in the settings
     environment:
       TZ: ${TZ:-Europe/Berlin}
       PUBLIC_PORT: ${TEDDY_MANAGER_PORT:-8090}
+      PUBLIC_HTTPS_PORT: ${TEDDY_MANAGER_HTTPS_PORT:-8490}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}      # only for your own domain name, e.g. teddy.example.com
-      # TC_LOG_URL: http://teddy-manager-logs:2375/containers/teddycloud/logs    # for "last placed", see below
+      # TC_LOG_URL: http://teddy-manager-logs:2375/containers/teddycloud/logs    # for "last placed" and updates from the app, see below
     volumes:
       - teddy-manager:/data
       - library:/library
@@ -25,14 +27,14 @@ services:
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]      # to write into folders that belong to TeddyCloud's user
     restart: unless-stopped
 
-  # Optional: "last placed" shows which figure was just put on a box. This small service reads TeddyCloud's log from Docker
-  # and gives out nothing else; only Teddy Manager can reach it. Remove the # here, at "networks" and at TC_LOG_URL.
+  # Optional: "last placed" shows which figure was just put on a box, and updates can be installed from the app. This small service
+  # reads TeddyCloud's log from Docker and replaces Teddy Manager's own containers, nothing else; only Teddy Manager can reach it. Remove the # here, at "networks" and at TC_LOG_URL.
   # teddy-manager-logs:
   #   container_name: teddy-manager-logs
   #   image: ${TEDDY_MANAGER_IMAGE:-ghcr.io/anselmjo/teddy-manager:latest}
-  #   command: ["python", "-m", "app.logproxy"]
+  #   command: ["python", "-m", "app.helper"]
   #   environment: {TEDDYCLOUD_CONTAINER: teddycloud}      # name of TeddyCloud's container
-  #   volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+  #   volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
   #   networks: [logs]
   #   security_opt: ["no-new-privileges:true"]
   #   cap_drop: [ALL]
