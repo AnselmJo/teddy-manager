@@ -19,14 +19,14 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import boxlog, boxplan, builder, categories, config, db, duplicates, media, plugin, podcasts, security, setup, tc, toniesjson, youtube
+from . import admin, boxlog, boxplan, builder, categories, compat, config, db, duplicates, fast, journal, media, plugin, podcasts, security, setup, sources, tc, tls, toniesjson, watch, youtube
 from .builder import worker
 
 VERSION = open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "VERSION")).read().strip()
-TESTED_TC = ("v0.7.0", "v0.7.1")   # damit getestet; andere Versionen zeigen einen Hinweis
+TESTED_TC = ("v0.7.0", "v0.7.1")   # damit getestet (nur zur Anzeige; entscheidend ist compat.py)
 STATIC = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
 
@@ -39,7 +39,7 @@ def setup_logging():
     root = logging.getLogger()
     root.setLevel(logging.INFO)
     for h in (logging.StreamHandler(),
-              logging.handlers.RotatingFileHandler(config.LOG_PATH, maxBytes=2_000_000, backupCount=3)):
+              logging.handlers.RotatingFileHandler(config.LOG_PATH, maxBytes=2_000_000, backupCount=3, encoding="utf-8")):
         h.setFormatter(fmt)
         root.addHandler(h)
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -51,7 +51,9 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title="Teddy Manager", docs_url=None, redoc_url=None, lifespan=lifespan)
+app = FastAPI(title="Teddy Manager", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+app.add_middleware(fast.Static)
+app.include_router(admin.router)
 
 
 @app.exception_handler(tc.TCError)
@@ -90,17 +92,26 @@ def cat_map(ids=None):
     return out
 
 
-def media_out(m, cats=None):
-    if cats is None:
-        cats = cat_map()
-    on = db.q("""SELECT DISTINCT t.id, t.name, t.color FROM playlist p JOIN tonies t ON t.id=p.tonie_id
-                 WHERE p.media_id=? AND t.deleted_at IS NULL ORDER BY t.name""", (m["id"],))
+class Lookup:
+    """Was alle Titel einer Liste brauchen, einmal geladen statt einmal je Titel."""
+    def __init__(self):
+        self.cats = cat_map()
+        self.images = {r["id"]: f"/img/{r['file']}" for r in db.q("SELECT id, file FROM images WHERE deleted_at IS NULL")}
+        self.on = {}
+        for r in db.q("""SELECT DISTINCT p.media_id, t.id, t.name, t.color FROM playlist p JOIN tonies t ON t.id=p.tonie_id
+                         WHERE t.deleted_at IS NULL ORDER BY t.name"""):
+            self.on.setdefault(r["media_id"], []).append(r)
+
+
+def media_out(m, look=None):
+    look = look or Lookup()
+    cats, on = look.cats, look.on.get(m["id"], [])
     used = len(on)
     chapters = json.loads(m["chapters"] or "[]")
     units = builder.units_for([m])
     return {"id": m["id"], "kind": m["kind"], "title": m["title"], "artist": m["artist"],
             "duration": m["duration"], "net_duration": sum(u["duration"] for u in units),
-            "cover": img_url(m["cover_id"]), "cover_id": m["cover_id"], "used": used,
+            "cover": look.images.get(m["cover_id"]), "cover_id": m["cover_id"], "used": used,
             "album": m["album"], "album_pos": m["album_pos"], "chapters": len(chapters),
             "clip": m["clip_start"] is not None, "origin": m["origin"],
             "cuts": json.loads(m["cuts"] or "[]"), "has_auto_cuts": bool(json.loads(m["auto_cuts"] or "[]")),
@@ -110,7 +121,7 @@ def media_out(m, cats=None):
             "tonies": [{"id": x["id"], "name": x["name"], "hex": config.color_hex(x["color"])} for x in on],
             "audio": f"/api/media/{m['id']}/audio", "original": f"/api/media/{m['id']}/original",
             "cats": sorted(cats.get(m["id"], [])), "cat_manual": bool(m["cat_manual"]),
-            "cat_src": "manual" if m["cat_manual"] else (getattr(cats, "src", None) or {}).get(m["id"]),
+            "cat_src": "manual" if m["cat_manual"] else cats.src.get(m["id"]),
             "created": m["created"]}
 
 
@@ -142,9 +153,9 @@ def tonie_out(t, detail=False):
         "theme": t["category_id"] if t["category_id"] else (categories.guess_theme(t["name"]) if detail else None),
     }
     if detail:
-        cm = cat_map()
-        out["tracks"] = [media_out(m, cm) for m in tracks]
-        out["covers"] = [{"id": m["cover_id"], "url": img_url(m["cover_id"])} for m in tracks if img_url(m["cover_id"])]
+        look = Lookup()
+        out["tracks"] = [media_out(m, look) for m in tracks]
+        out["covers"] = [{"id": m["cover_id"], "url": look.images[m["cover_id"]]} for m in tracks if m["cover_id"] in look.images]
     return out
 
 
@@ -175,7 +186,7 @@ def _pin_token():
     return hmac.new(_secret().encode(), ph.encode(), hashlib.sha256).hexdigest() if ph else None
 
 
-UPLOADS = ("/api/media", "/share")
+UPLOADS = ("/api/media", "/share", "/api/restore")
 
 
 def _too_big(request):
@@ -257,7 +268,7 @@ def tc_version():
 def tc_status():
     st = tc.STATE
     return {"ok": bool(st["ok"]), "since": st["since"], "error": st["error"], "auth": st["auth"],
-            "version": st["version"], "tested": TESTED_TC, "user": tc.credentials()[0]}
+            "version": st["version"], "tested": TESTED_TC, "user": tc.credentials()[0], "compat": compat.STATE["ok"]}
 
 
 @app.get("/api/teddycloud")
@@ -278,9 +289,9 @@ def teddycloud_login(body: dict = Body(...)):
         try:
             tc.login()
         except tc.AuthRequired as e:
-            raise HTTPException(400, str(e))
+            raise HTTPException(400, str(e)) from e
         except tc.TCError as e:
-            raise HTTPException(502, str(e))
+            raise HTTPException(502, str(e)) from e
     tc.ping()
     return tc_status()
 
@@ -292,7 +303,7 @@ def teddycloud_tonies_update():
         tc.update_tonies_json()
         tc.reload_tonies()
     except tc.TCError as e:
-        raise HTTPException(502, str(e))
+        raise HTTPException(502, str(e)) from e
     return {"ok": True}
 
 
@@ -300,23 +311,38 @@ def _retry_failed(ok, was):
     """TeddyCloud wieder da: Tonies, die an der Verbindung gescheitert sind, sofort erneut bauen (nicht solche mit
     kaputter Quelldatei – die würden nur wieder scheitern)."""
     if ok and was is False:
-        for r in db.q("SELECT id FROM tonies WHERE status='error' AND status_msg LIKE '%Neuer Versuch in 1 Minute.' "
-                      "AND deleted_at IS NULL"):
+        for r in db.q("SELECT id FROM tonies WHERE status='error' AND status_msg LIKE ? AND deleted_at IS NULL",
+                      ("%" + builder.RETRY,)):
             worker.mark(r["id"], 2)
 
 
+_usage = {"at": 0.0, "bytes": 0}
+
+
+def folder_usage():
+    """Belegter Platz; bei großen Bibliotheken dauert das Zählen, deshalb höchstens alle 5 Minuten."""
+    if time.time() - _usage["at"] > 300:
+        total = 0
+        for root, _, files in os.walk(config.TM_DIR):
+            for f in files:
+                try:
+                    total += os.path.getsize(os.path.join(root, f))
+                except OSError:         # gerade gelöscht
+                    pass
+        _usage.update(at=time.time(), bytes=total)
+    return _usage["bytes"]
+
+
 @app.get("/api/settings")
-def settings_get():
-    ver = tc_version()
-    usage = 0
-    for root, _, files in os.walk(config.TM_DIR):
-        usage += sum(os.path.getsize(os.path.join(root, f)) for f in files)
+def settings_get(request: Request):
+    ver, usage = tc_version(), folder_usage()
     free = shutil.disk_usage(config.LIB_DIR).free
     return {"pin_set": bool(db.get_setting("pin_hash")), "term": config.TERM, "term_plural": config.TERM_PLURAL,
             "version": VERSION, "teddycloud": ver is not None, "tc_version": ver, "tc_tested": TESTED_TC,
             "tc": tc_status(),
             "tc_web": config.TC_WEB_URL, "busy": worker.busy(), "lang": db.get_setting("lang"), "usage": usage, "free": free,
-            "kids": db.get_setting("kids") == "1", "boxlog": boxlog.status()}
+            "kids": db.get_setting("kids") == "1", "boxlog": boxlog.status(),
+            "problems": len(watch.problems()), "https": tls.status(request.headers.get("host"))}
 
 
 @app.get("/api/setup")
@@ -361,7 +387,7 @@ def update_check():
 @app.post("/api/settings/lang")
 def settings_lang(body: dict = Body(...)):
     lang = body.get("lang")
-    need(lang in ("de", "en"), "lang")
+    need(re.fullmatch(r"[a-z]{2}", str(lang or "")), "lang")
     if body.get("initial") and db.get_setting("lang"):      # schon gewählt – das erste Gerät gibt nur den Standard vor
         return {"ok": True}
     db.set_setting("lang", lang)
@@ -484,7 +510,7 @@ def tags():
     try:
         return {"tags": classify_tags()}
     except tc.TCError as e:
-        raise HTTPException(502, str(e))
+        raise HTTPException(502, str(e)) from e
 
 
 _learn = {}
@@ -495,7 +521,7 @@ def learn_start():
     try:
         snapshot = {t["uid"] for t in classify_tags()}
     except tc.TCError as e:
-        raise HTTPException(502, str(e))
+        raise HTTPException(502, str(e)) from e
     token = secrets.token_hex(8)
     for k in [k for k, v in _learn.items() if v[1] < time.time() - 3600]:
         _learn.pop(k)
@@ -518,7 +544,7 @@ def learn_poll(token: str):
             with db.tx() as c:
                 c.executemany("DELETE FROM hidden_tags WHERE uid=?", [(t["uid"],) for t in new])
     except tc.TCError as e:
-        raise HTTPException(502, str(e))
+        raise HTTPException(502, str(e)) from e
     return {"new": new}
 
 
@@ -545,9 +571,10 @@ def kids_tiles():
 # ---------------------------------------------------------------- Tonies
 
 @app.get("/api/tonies")
-def tonies_list():
-    rows = db.q("SELECT * FROM tonies WHERE deleted_at IS NULL ORDER BY created")
-    return {"tonies": [tonie_out(t) for t in rows], "busy": worker.busy()}
+def tonies_list(request: Request):
+    busy = worker.busy()
+    return fast.answer(request, "tonies", lambda: {
+        "tonies": [tonie_out(t) for t in db.q("SELECT * FROM tonies WHERE deleted_at IS NULL ORDER BY created")], "busy": busy}, busy)
 
 
 @app.post("/api/tonies")
@@ -691,7 +718,7 @@ def boxes_list():
             out.append(item)
         return {"boxes": out}
     except tc.TCError as e:
-        raise HTTPException(502, str(e))
+        raise HTTPException(502, str(e)) from e
 
 
 @app.patch("/api/boxes/{box_id}")
@@ -731,7 +758,7 @@ def box_patch(box_id: str, body: dict = Body(...)):
         if "evening" in body:
             threading.Thread(target=boxplan.tick, daemon=True).start()
     except tc.TCError as e:
-        raise HTTPException(502, str(e))
+        raise HTTPException(502, str(e)) from e
     return {"ok": True}
 
 
@@ -826,12 +853,6 @@ def tonie_restore(tid: int):
 
 # ---------------------------------------------------------------- Medien
 
-def _insert_media(c, **f):
-    f.setdefault("created", time.time())
-    cols = ",".join(f)
-    return c.execute(f"INSERT INTO media({cols}) VALUES({','.join('?' * len(f))})", tuple(f.values())).lastrowid
-
-
 def _ingest(tmp_path, orig_name, kind, sha, album, album_pos):
     """Datei aus TMP übernehmen. -> (status, media_row, meldung)"""
     dup = db.q1("SELECT * FROM media WHERE sha256=?", (sha,))
@@ -867,7 +888,7 @@ def _ingest(tmp_path, orig_name, kind, sha, album, album_pos):
         except Exception as e:
             log.warning("Cover von %s nicht verwendbar: %s", orig_name, e)
     with db.tx() as c:
-        mid = _insert_media(c, kind=kind, title=meta["title"][:200], artist=meta["artist"][:200],
+        mid = sources.insert_media(c, kind=kind, title=meta["title"][:200], artist=meta["artist"][:200],
                             duration=meta["duration"], path=os.path.relpath(dst, config.LIB_DIR), orig_name=orig_name,
                             sha256=sha, cover_id=cover_id, album=(album or "")[:200], album_pos=album_pos or 0,
                             chapters=json.dumps(meta["chapters"]) if meta["chapters"] else "", origin="upload")
@@ -1017,7 +1038,7 @@ def categories_answer(body: dict = Body(...)):
     try:
         return categories.apply_answer(text[:200000])
     except ValueError:
-        raise HTTPException(400, "Die Antwort enthält kein passendes JSON.")
+        raise HTTPException(400, "Die Antwort enthält kein passendes JSON.") from None
 
 
 @app.post("/api/categories/ai/test")
@@ -1032,18 +1053,20 @@ def categories_ai_test():
     try:
         res = categories.ai_classify(cats, sample, cfg, timeout=120)
     except Exception as e:
-        raise HTTPException(502, f"KI antwortet nicht passend: {str(e)[:200]}")
+        raise HTTPException(502, f"KI antwortet nicht passend: {str(e)[:200]}") from e
     names = {c["id"]: c["name"] for c in cats}
     return {"ok": True, "seconds": round(time.time() - t0, 1),
             "result": [{"title": s["title"], "cats": [names[i] for i in res.get(s["id"], [])]} for s in sample]}
 
 
 @app.get("/api/media")
-def media_list():
-    rows = db.q("SELECT * FROM media WHERE deleted_at IS NULL ORDER BY created DESC")
-    cm = cat_map()
-    return {"media": [media_out(m, cm) for m in rows], "kinds": {k: v[:2] for k, v in config.KINDS.items()},
-            "categories": [cat_out(c) for c in categories.categories()], "duplicates": len(duplicates.find())}
+def media_list(request: Request):
+    def build():
+        look = Lookup()
+        return {"media": [media_out(m, look) for m in db.q("SELECT * FROM media WHERE deleted_at IS NULL ORDER BY created DESC")],
+                "kinds": {k: v[:2] for k, v in config.KINDS.items()},
+                "categories": [cat_out(c) for c in categories.categories()], "duplicates": len(duplicates.find())}
+    return fast.answer(request, "media", build)
 
 
 @app.post("/api/media")
@@ -1161,8 +1184,8 @@ def media_restore_many(body: dict = Body(...)):
 @app.get("/api/media/duplicates")
 def media_duplicates():
     rows = {m["id"]: m for m in db.q("SELECT * FROM media WHERE deleted_at IS NULL")}
-    cm = cat_map()
-    return {"groups": [[media_out(rows[i], cm) for i in g] for g in duplicates.find()]}
+    look = Lookup()
+    return {"groups": [[media_out(rows[i], look) for i in g] for g in duplicates.find()]}
 
 
 @app.post("/api/media/duplicates/ignore")
@@ -1231,7 +1254,7 @@ def media_split(mid: int):
             if db.q1("SELECT id FROM media WHERE sha256=? AND deleted_at IS NULL", (key,)):
                 continue
             c.execute("DELETE FROM media WHERE sha256=?", (key,))
-            created.append(_insert_media(
+            created.append(sources.insert_media(
                 c, kind=m["kind"], title=(ch["title"] or f"{m['title']} {i + 1}")[:200], artist=m["artist"],
                 duration=ch["end"] - ch["start"], path=m["path"], orig_name=m["orig_name"], sha256=key,
                 cover_id=m["cover_id"], album=m["title"][:200], album_pos=i, clip_start=ch["start"], clip_end=ch["end"],
@@ -1350,7 +1373,7 @@ def yt_search(q: str, kind: str = "songs"):
     try:
         return {"results": youtube.helper("search", q.strip()[:120], kind, timeout=40)}
     except Exception as e:
-        raise HTTPException(502, f"Suche nicht möglich: {str(e)[:150]}")
+        raise HTTPException(502, f"Suche nicht möglich: {str(e)[:150]}") from e
 
 
 @app.get("/api/yt/album/{browse_id}")
@@ -1359,7 +1382,7 @@ def yt_album(browse_id: str):
     try:
         return youtube.helper("album_tracks", browse_id, timeout=40)
     except Exception as e:
-        raise HTTPException(502, f"Album nicht ladbar: {str(e)[:150]}")
+        raise HTTPException(502, f"Album nicht ladbar: {str(e)[:150]}") from e
 
 
 async def proxy_audio(url, request, media_type=None):
@@ -1450,7 +1473,7 @@ async def yt_preview(video_id: str, request: Request):
     try:
         url = await run_in_threadpool(youtube.preview_url, video_id)
     except Exception as e:
-        raise HTTPException(502, str(e)[:150])
+        raise HTTPException(502, str(e)[:150]) from e
     try:
         return await proxy_audio(url, request, "audio/webm")
     except HTTPException:
@@ -1585,39 +1608,6 @@ def import_shortcut(request: Request):
 
 # ---------------------------------------------------------------- Tonie-Inhalte übernehmen
 
-_src_cache = {}
-
-
-def _tag_titles():
-    """lib-Pfad -> tonieInfo der Tags, die darauf zeigen (Titel für Inhalte, die tonies.json nicht kennt)."""
-    try:
-        return {t["source"][6:]: t.get("tonieInfo") or {} for t in tc.tag_index() if (t.get("source") or "").startswith("lib://")}
-    except tc.TCError:
-        return {}
-
-
-def _source_info(rel, tag_info=None):
-    p = os.path.join(config.LIB_DIR, rel)
-    st = os.stat(p)
-    hit = _src_cache.get(rel)
-    if hit and hit[0] == st.st_mtime:
-        return hit[1]
-    ti = media.taf_info(p)
-    item = toniesjson.by_audio(ti["audio_id"]) or {}
-    if not item and tag_info and tag_info.get("series"):
-        item = {"series": tag_info.get("series"), "episodes": tag_info.get("episode") or tag_info.get("series"),
-                "tracks": tag_info.get("tracks") or [], "pic": tag_info.get("picture")}
-    names = item.get("tracks") or []
-    chapters = [{"title": names[i] if i < len(names) else "", "start": s, "end": e}
-                for i, (s, e) in enumerate(ti["chapters"])]
-    info = {"path": rel, "audio_id": ti["audio_id"], "duration": ti["duration"], "chapters": chapters,
-            "title": item.get("episodes") or item.get("title") or os.path.splitext(os.path.basename(rel))[0],
-            "series": item.get("series") or "", "pic": item.get("pic") or None,
-            "origin": "tonie" if rel.startswith("by/") else "library", "sha256": media.sha256_file(p)}
-    _src_cache[rel] = (st.st_mtime, info)
-    return info
-
-
 @app.get("/api/sources/available")
 def sources_available():
     """Gibt es TAFs, die noch nicht in der Bibliothek sind? (für den Knopf „Aus Tonies“)"""
@@ -1634,12 +1624,12 @@ def sources_available():
 
 
 @app.get("/api/sources")
-def sources():
+def sources_list():
     """TAFs in der TeddyCloud-Library, die (noch) nicht in der Bibliothek sind – vor allem von der Box
     zwischengespeicherte Inhalte eigener Original-Tonies (library/by/…)."""
     known = {m["sha256"] for m in db.q("SELECT sha256 FROM media WHERE deleted_at IS NULL")}
     used_paths = {m["path"] for m in db.q("SELECT path FROM media WHERE deleted_at IS NULL")}
-    titles = _tag_titles()
+    titles = sources.tag_titles()
     out = []
     for root, dirs, files in os.walk(config.LIB_DIR):
         rel_root = os.path.relpath(root, config.LIB_DIR)
@@ -1651,7 +1641,7 @@ def sources():
             if not fn.lower().endswith(".taf"):
                 continue
             try:
-                info = _source_info(rel, titles.get(rel))
+                info = sources.source_info(rel, titles.get(rel))
             except Exception as e:
                 log.warning("TAF %s nicht lesbar: %s", rel, e)
                 continue
@@ -1664,18 +1654,6 @@ def sources():
     return {"sources": out}
 
 
-def _cover_from(url, label):
-    if not url or not toniesjson.known_pic(url):
-        return None
-    try:
-        r = httpx.get(url, timeout=15, follow_redirects=True)
-        r.raise_for_status()
-        return media.store_image(r.content, "teddycloud", label[:120])
-    except Exception as e:
-        log.info("Cover %s nicht geladen (offline?): %s", url, e)
-        return None
-
-
 @app.post("/api/sources/import")
 def sources_import(body: dict = Body(...)):
     rel = os.path.normpath(str(body.get("path", "")))
@@ -1684,15 +1662,15 @@ def sources_import(body: dict = Body(...)):
     need(not os.path.isabs(rel) and full.startswith(root + os.sep) and rel.lower().endswith(".taf") and os.path.isfile(full), "Datei?")
     kind = body.get("kind", "geschichte")
     need(kind in config.KINDS, "kind?")
-    info = _source_info(rel, _tag_titles().get(rel))
-    cover = _cover_from(info["pic"], info["title"])
+    info = sources.source_info(rel, sources.tag_titles().get(rel))
+    cover = sources.cover_from(info["pic"], info["title"])
     name = info["title"]
     created = []
     with db.tx() as c:
         if body.get("mode") == "whole":
             if not db.q1("SELECT id FROM media WHERE sha256=? AND deleted_at IS NULL", (info["sha256"],)):
                 c.execute("DELETE FROM media WHERE sha256=?", (info["sha256"],))
-                created.append(_insert_media(
+                created.append(sources.insert_media(
                     c, kind=kind, title=name[:200], artist=info["series"][:200], duration=info["duration"], path=rel,
                     orig_name=os.path.basename(rel), sha256=info["sha256"], cover_id=cover, origin=info["origin"],
                     chapters=json.dumps(info["chapters"]) if len(info["chapters"]) > 1 else ""))
@@ -1704,7 +1682,7 @@ def sources_import(body: dict = Body(...)):
                     continue
                 c.execute("DELETE FROM media WHERE sha256=?", (key,))
                 ch = info["chapters"][i]
-                created.append(_insert_media(
+                created.append(sources.insert_media(
                     c, kind=kind, title=(ch["title"] or f"{name} {i + 1}")[:200], artist=info["series"][:200],
                     duration=ch["end"] - ch["start"], path=rel, orig_name=os.path.basename(rel), sha256=key,
                     cover_id=cover, album=name[:200], album_pos=i, clip_start=ch["start"], clip_end=ch["end"],
@@ -1722,8 +1700,8 @@ def podcast_out(p, episodes=False):
            "tonie": t, "keep": p["keep"], "newest_first": bool(p["newest_first"]), "status": p["status"], "error": p["error"],
            "last_check": p["last_check"], "count": n}
     if episodes:
-        cm = cat_map()
-        out["episodes"] = [media_out(m, cm) for m in db.q("""SELECT * FROM media WHERE podcast_id=? AND deleted_at IS NULL
+        look = Lookup()
+        out["episodes"] = [media_out(m, look) for m in db.q("""SELECT * FROM media WHERE podcast_id=? AND deleted_at IS NULL
                                                          ORDER BY published DESC""", (p["id"],))]
     return out
 
@@ -1738,7 +1716,7 @@ def podcasts_search(q: str, country: str = "US"):
     try:
         return {"results": podcasts.search(q, "DE" if db.get_setting("lang") == "de" else country)}
     except Exception as e:
-        raise HTTPException(502, f"Suche nicht möglich (Internet?): {e}")
+        raise HTTPException(502, f"Suche nicht möglich (Internet?): {e}") from e
 
 
 @app.post("/api/podcasts")
@@ -1750,7 +1728,7 @@ def podcast_add(body: dict = Body(...)):
     try:
         pid = podcasts.subscribe(feed, tid, int(body.get("keep") or 10), bool(body.get("newest_first", True)))
     except Exception as e:
-        raise HTTPException(502, f"Feed nicht lesbar: {e}")
+        raise HTTPException(502, f"Feed nicht lesbar: {e}") from e
     return podcast_out(db.q1("SELECT * FROM podcasts WHERE id=?", (pid,)))
 
 
@@ -1897,7 +1875,7 @@ async def image_upload(file: UploadFile = File(...), source: str = Form("upload"
         iid = await run_in_threadpool(media.store_image, raw, "logo" if source == "logo" else "upload", "")
     except Exception as e:
         log.warning("Bild-Upload fehlgeschlagen: %s", e)
-        raise HTTPException(400, "Bild nicht lesbar.")
+        raise HTTPException(400, "Bild nicht lesbar.") from e
     return {"id": iid, "url": img_url(iid)}
 
 
@@ -1932,7 +1910,7 @@ def teddy_images(q: str = ""):
 def image_import(body: dict = Body(...)):
     url = str(body.get("url", ""))
     need(toniesjson.known_pic(url), "Bild?")
-    iid = _cover_from(url, str(body.get("title", "")))
+    iid = sources.cover_from(url, str(body.get("title", "")))
     need(iid, "Bild nicht geladen (Internet?).", 502)
     return {"id": iid, "url": img_url(iid)}
 
@@ -1981,8 +1959,13 @@ def housekeeping():
         try:
             day = time.strftime("%Y-%m-%d")
             if day != last_day:
-                log.info("Sicherung: %s", db.backup())
+                try:
+                    log.info("Sicherung: %s", db.backup())
+                except Exception as e:      # aufräumen trotzdem – vielleicht ist nur die Platte voll
+                    log.error("Sicherung fehlgeschlagen: %s", e)
                 purge()
+                journal.prune()
+                tls.refresh()
                 last_day = day
             worker.mark_all(0)  # Abgleich prüfen (z. B. nach TeddyCloud-Neustart oder -Update)
         except Exception:
@@ -1998,9 +1981,11 @@ def startup():
     if os.path.isdir(old_norm):
         shutil.rmtree(old_norm, ignore_errors=True)
     db.init()
+    db.set_setting("uninstalled", None)     # nach einer Deinstallation mit denselben Daten neu eingerichtet
     plugin.install(VERSION)
     worker.start()
     tc.on_change(_retry_failed)
+    tc.on_ping(compat.watch)
     tc.start_monitor()
     youtube.start()
     podcasts.start()
@@ -2008,6 +1993,7 @@ def startup():
     boxplan.start()
     categories.start(db.get_setting("lang"))
     threading.Thread(target=housekeeping, daemon=True, name="housekeeping").start()
+    watch.start(VERSION)
     log.info("Teddy Manager %s gestartet", VERSION)
 
 
@@ -2018,9 +2004,29 @@ app.mount("/img", StaticFiles(directory=config.IMG_DIR), name="img")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
+def _asset_version():
+    h = hashlib.sha1()
+    for root, dirs, files in os.walk(STATIC):
+        dirs.sort()
+        for f in sorted(files):
+            with open(os.path.join(root, f), "rb") as fh:
+                h.update(f.encode() + fh.read())
+    return h.hexdigest()[:10]
+
+
+ASSETS = _asset_version()
+
+
+def _page(name, kind):
+    """__V__ in index.html und sw.js wird zur Prüfsumme der Dateien: Nach einem Update lädt jedes Gerät genau die neuen."""
+    with open(os.path.join(STATIC, name), encoding="utf-8") as f:
+        text = f.read().replace("__V__", ASSETS)
+    return Response(text, media_type=kind, headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/")
 def index():
-    return FileResponse(os.path.join(STATIC, "index.html"), headers={"Cache-Control": "no-cache"})
+    return _page("index.html", "text/html")
 
 
 @app.get("/manifest.webmanifest")
@@ -2030,5 +2036,4 @@ def manifest():
 
 @app.get("/sw.js")
 def service_worker():
-    return FileResponse(os.path.join(STATIC, "sw.js"), media_type="text/javascript",
-                        headers={"Cache-Control": "no-cache"})
+    return _page("sw.js", "text/javascript")

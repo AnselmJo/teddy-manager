@@ -23,6 +23,7 @@ TC_URL = os.environ.get("TC_URL", "http://teddycloud:80")
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
 # Port im Heimnetz (den Port im Container kennt das Handy nicht)
 PUBLIC_PORT = int(os.environ.get("PUBLIC_PORT") or 8090)
+PUBLIC_HTTPS_PORT = int(os.environ.get("PUBLIC_HTTPS_PORT") or 0)      # 0 = nicht nach außen geöffnet
 # TeddyClouds Plugin-Ordner für den Menüeintrag „Teddy Manager“ (nicht eingebunden = kein Eintrag)
 PLUGIN_DIR = os.environ.get("PLUGIN_DIR", "/plugins")
 # TeddyClouds Weboberfläche für den Link in den Einstellungen; leer = https://<diese Adresse>:8443

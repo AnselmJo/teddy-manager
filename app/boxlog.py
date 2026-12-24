@@ -1,6 +1,8 @@
-"""„Zuletzt aufgelegt“: liest TeddyClouds Log (Docker-Log-API über einen nur lesenden Socket-Proxy).
+"""„Zuletzt aufgelegt“: aus TeddyClouds Live-Ereignissen (neuere Versionen) und/oder TeddyClouds Log (über den Dienst helper.py).
 
-Ohne RTNL meldet die Box das Auflegen einer Figur nicht direkt. Sie schickt aber bei fast jedem Auflegen einen
+Live-Ereignisse: TagRequested (von jeder Box, sobald TeddyCloud es kann) und TagValid/TagInvalid (Boxen mit RTNL).
+
+Log: Ohne RTNL meldet die Box das Auflegen einer Figur nicht direkt. Sie schickt aber bei fast jedem Auflegen einen
 „claim“ (bzw. bei neuem Inhalt eine Inhaltsanfrage) an TeddyCloud – diese Zeilen werten wir aus:
   >> client claim requested rUID <ruid>
   >> client requested content for rUID <ruid>
@@ -22,6 +24,7 @@ LINE = re.compile(r"^(\S+)\s.*?(claim requested rUID|requested content for rUID)
 # Beim Aufwachen meldet die Box ihren Speicher: „uid: E004…, nocloud: 1, live: 0, updated: 0, audioid: 6AE79882 (…)“
 FRESH = re.compile(r"^(\S+)\s.*process_freshness_check\|\s+uid: (E0[0-9A-F]{14}), .*?audioid: ([0-9A-F]{8})")
 _state = {"ok": None, "error": ""}
+_live = {"on": False, "tags": False}      # verbunden / schon eine Figur gemeldet bekommen
 
 
 def _frames(raw):
@@ -116,14 +119,42 @@ def loop():
                 c.execute("DELETE FROM tag_events WHERE ts < ?", (time.time() - 90 * 86400,))
 
 
+def _ruid(value):
+    """Figur aus einem Ereignis: TagRequested schickt {"ruid", "box"}, TagValid die UID."""
+    text = str(value.get("ruid") if isinstance(value, dict) else value or "")
+    if not re.fullmatch(r"[0-9A-Fa-f]{16}", text):
+        return None
+    from . import tc
+    return tc.uid_to_ruid(text) if text.upper().startswith("E0") else text.lower()
+
+
+def listen():
+    from . import tc
+    while True:
+        try:
+            if tc.STATE["ok"] and not tc.STATE["auth"] and tc.has_json_store():
+                for kind, data in tc.events():
+                    _live["on"] = True
+                    ruid = _ruid(data) if kind in ("TagRequested", "TagValid", "TagInvalid") else None
+                    if ruid:
+                        _live["tags"] = True
+                        store([(time.time(), ruid, "claim")])
+        except Exception as e:
+            if _live["on"]:
+                log.info("Live-Ereignisse unterbrochen: %s", e)
+        _live["on"] = False
+        time.sleep(3 if tc.STATE["ok"] is None else 30)     # gleich nach dem Start ist der Zustand noch unbekannt
+
+
 def enabled():
-    return bool(config.TC_LOG_URL)
+    return bool(config.TC_LOG_URL) or _live["tags"]
 
 
 def status():
-    return {"enabled": enabled(), **_state}
+    return {"enabled": enabled(), **_state, "live": _live["on"], **({"ok": True, "error": ""} if _live["tags"] and _live["on"] else {})}
 
 
 def start():
-    if enabled():
+    if config.TC_LOG_URL:
         threading.Thread(target=loop, daemon=True, name="boxlog").start()
+    threading.Thread(target=listen, daemon=True, name="tc-events").start()

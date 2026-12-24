@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 from fastapi import HTTPException
 
 from app import categories, config, db, main, media, tc
@@ -61,19 +62,21 @@ def test_version_check(monkeypatch, version, ok):
 
 def test_first_device_sets_the_language():
     """Ohne Vorgabe gilt die Browsersprache; auch die vorgeschlagenen Kategorien heißen dann so."""
+    def settings():
+        return TestClient(main.app, base_url="http://192.168.1.10:8090").get("/api/settings").json()
     before = [db.get_setting(k) for k in ("lang", "cats_seeded")]
     with db.tx() as c:
         c.execute("DELETE FROM categories")
     db.set_setting("lang", None)
     db.set_setting("cats_seeded", None)
     try:
-        assert main.settings_get()["lang"] is None
+        assert settings()["lang"] is None
         main.settings_lang({"lang": "en", "initial": True})
         main.settings_lang({"lang": "de", "initial": True})          # zweites Gerät ändert nichts mehr
-        assert main.settings_get()["lang"] == "en"
+        assert settings()["lang"] == "en"
         assert {c["name"] for c in categories.categories()} == {d[1] for d in categories.DEFAULTS}
         main.settings_lang({"lang": "de"})                           # ausdrücklich gewählt
-        assert main.settings_get()["lang"] == "de"
+        assert settings()["lang"] == "de"
     finally:
         with db.tx() as c:
             c.execute("DELETE FROM categories")

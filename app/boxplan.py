@@ -9,7 +9,7 @@ import logging
 import threading
 import time
 
-from . import db, tc
+from . import compat, db, tc
 
 log = logging.getLogger("boxplan")
 KEYS = {"vol_spk": "toniebox.max_vol_spk", "vol_hdp": "toniebox.max_vol_hdp", "slap": "toniebox.slap_enabled",
@@ -67,7 +67,31 @@ def apply(box_id, values):
         tc.save_settings()
 
 
+def reset(dry=False):
+    """Deinstallation: Boxen im Abendprofil bekommen ihre Tageswerte zurück. -> betroffene Boxen"""
+    out = []
+    for r in db.q("SELECT key FROM settings WHERE key LIKE 'box!_plan!_%' ESCAPE '!'"):
+        bid = r["key"][len("box_plan_"):]
+        p = plan(bid)
+        if p.get("applied") == "evening" and p.get("day"):
+            out.append(bid)
+            if not dry:
+                apply(bid, p["day"])
+        if not dry:
+            db.set_setting(r["key"], None)
+    return out
+
+
+def _wanted():
+    """Gibt es überhaupt eine Box mit Abendprofil? Sonst TeddyCloud nicht jede Minute fragen."""
+    plans = [plan(r["key"][len("box_plan_"):]) for r in db.q("SELECT key FROM settings WHERE key LIKE 'box!_plan!_%' ESCAPE '!'")]
+    return any(p["evening"].get("on") or p.get("applied") == "evening" for p in plans)
+
+
 def tick():
+    if not tc.STATE["ok"] or not _wanted():
+        return
+    compat.guard()
     for b in tc.boxes():
         bid = b["ID"]
         p = plan(bid)

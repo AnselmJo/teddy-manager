@@ -149,8 +149,23 @@ def taf_info(path):
     return {"audio_id": fields.get(3), "sha1": (fields.get(1) or b"").hex(), "duration": total, "chapters": chapters}
 
 
+def taf_ok(path):
+    """Vollständig und unbeschädigt? Vergleicht die Prüfsumme im Kopf mit dem Ton."""
+    try:
+        if not is_taf(path):
+            return False
+        sha = hashlib.sha1()
+        with open(path, "rb") as f:
+            f.seek(config.TAF_HEADER)
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                sha.update(chunk)
+        return sha.hexdigest() == taf_info(path)["sha1"]
+    except (OSError, ValueError, IndexError, struct.error):
+        return False
+
+
 def _run(cmd, timeout=600, stdin=None):
-    p = subprocess.run(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    p = subprocess.run(cmd, stdin=stdin, capture_output=True, timeout=timeout)
     if p.returncode != 0:
         raise RuntimeError(f"{cmd[0]} fehlgeschlagen: {p.stderr.decode(errors='replace')[-600:]}")
     return p.stdout

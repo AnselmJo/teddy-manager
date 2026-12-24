@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """End-to-end check against a real TeddyCloud: python tests/e2e/run.py http://localhost:8090
 
-Creates a custom tonie, uploads three short songs, builds the tonie, plays it back, changes it, switches it to radio
-and deletes it again. Needs ffmpeg and httpx. Use a test installation, not your real one.
+Creates a custom tonie, uploads three short songs, builds the tonie (with TeddyCloud's encoder and with our own), plays it
+back, changes it, switches it to radio, backs up, restores and deletes it again. Needs ffmpeg and httpx. Use a test installation, not your real one.
 """
 import subprocess
 import sys
@@ -81,6 +81,29 @@ def main():
         c.post(f"/api/tonies/{tid}/publish")
         t = wait_built(tid)
         check("rebuild with even volume", t["status"] == "ok" and t["chapters"] == 2, f"{t['status']}: {t['status_msg']}")
+
+        # the same content from our own encoder: TeddyCloud has to accept the file as valid
+        c.post("/api/encoder", json={"mode": "own"})
+        c.put(f"/api/tonies/{tid}/playlist", json={"media_ids": ids})
+        c.post(f"/api/tonies/{tid}/publish")
+        t = wait_built(tid)
+        check("build with our own encoder", t["status"] == "ok" and t["chapters"] == 3, f"{t['status']}: {t['status_msg']}")
+        ch = c.get(f"/api/tags/{ruid}/chapters")
+        check("its chapters", ch.status_code == 200 and len(ch.json().get("chapters", [])) == 3, ch.text[:200])
+        a = c.get(f"/api/tags/{ruid}/play")
+        check("its sound through TeddyCloud", a.content[:4] == b"OggS" and len(a.content) > 50_000, f"{a.status_code} {len(a.content)}")
+        c.post("/api/encoder", json={"mode": "auto"})
+
+    j = c.get("/api/journal").json()["entries"]
+    check("changes are recorded", any(e["name"] == "E2E Tonie" for e in j), j[:2])
+
+    ticket = c.post("/api/backup/prepare", json={"password": "e2e-password", "media": True}).json().get("ticket", "")
+    b = c.get("/api/backup/download", params={"ticket": ticket}).content
+    check("encrypted backup", b[:9] == b"TMBACKUP1" and b"E2E Tonie" not in b, b[:20])
+    check("wrong password", c.post("/api/restore", files={"file": ("b", b)}, data={"password": "e2e-passwort"}).status_code == 403)
+    c.patch(f"/api/tonies/{tid}", json={"name": "Renamed"})
+    r = c.post("/api/restore", files={"file": ("b", b)}, data={"password": "e2e-password"})
+    check("restore", r.status_code == 200 and c.get(f"/api/tonies/{tid}").json()["name"] == "E2E Tonie", r.text[:200])
 
     st = c.post("/api/stations", json={"name": "E2E radio", "url": "http://example.org/stream.mp3"})
     sid = (st.json() or {}).get("id") if st.status_code == 200 else None

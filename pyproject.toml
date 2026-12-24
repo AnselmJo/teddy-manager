@@ -1,0 +1,40 @@
+[project]
+name = "teddy-manager"
+description = "Fill your own Tonies from your phone, next to TeddyCloud"
+requires-python = ">=3.12"
+dynamic = ["version"]
+
+[tool.ruff]
+line-length = 180
+target-version = "py312"
+
+[tool.ruff.lint]
+# E/W pycodestyle, F pyflakes, B bugbear, S bandit (security), UP pyupgrade, C4 comprehensions, ASYNC, PLE errors
+select = ["E", "W", "F", "B", "S", "UP", "C4", "ASYNC", "PLE"]
+ignore = [
+    "E501",   # long lines are fine where a table reads better on one line
+    "E701", "E702", "E731", "E741",
+    "B008",   # FastAPI declares parameters this way
+    "S110", "S112",   # "try, except, pass" is always explained in place
+    "S311",   # random is used for file names and shuffling, never for secrets
+    "S324",   # SHA-1 is part of the TAF format
+    "S608",   # only column names from our own code and lists of "?" are put into SQL, values never
+    "S104",   # the container has to listen on all addresses
+    "ASYNC110", "C408",
+    "S603", "S607",   # ffmpeg, yt-dlp and pip are started with argument lists, never through a shell
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S", "B", "ASYNC"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["e2e"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+
+[tool.coverage.report]
+exclude_also = ["if __name__ == .__main__.:"]

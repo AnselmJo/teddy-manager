@@ -11,13 +11,17 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import threading
 import time
 import traceback
 
-from . import config, db, media, tc
+from . import compat, config, db, journal, media, taf, tc
 
 log = logging.getLogger("builder")
+
+
+RETRY = "Neuer Versuch folgt automatisch."
 
 
 class BuildError(Exception):
@@ -163,6 +167,9 @@ def build(t, units):
     if len(units) > config.MAX_TRACKS:
         raise BuildError(f"Höchstens {config.MAX_TRACKS} Kapitel pro Tonie möglich ({len(units)}).")
     total = sum(u["duration"] for u in units)
+    # TAF rund 12 kB je Sekunde, vorbereitete Kapitel (FLAC) bis zu 110 kB; ohne Reserve steht sonst auch TeddyCloud still
+    if shutil.disk_usage(config.LIB_DIR).free < total * 120_000 + 200_000_000:
+        raise BuildError("Zu wenig Speicherplatz auf dem Server.")
     inputs = []
     for i, u in enumerate(units):
         m = u["media"]
@@ -179,13 +186,10 @@ def build(t, units):
     tmp_name = f".tmp-{t['uid']}-{int(time.time() * 1000)}.taf"
     tmp_abs = os.path.join(config.BUILD_DIR, tmp_name)
     try:
-        tc.encode(inputs, f"{config.TM_SUB}/build/{tmp_name}", timeout=180 + total / 3)
-        entry = next((f for f in tc.file_index(f"/{config.TM_SUB}/build") if f.get("name") == tmp_name), None)
-        hdr = (entry or {}).get("tafHeader") or {}
-        if not hdr.get("valid"):
-            raise BuildError("Die gebaute TAF ist ungültig (Header-Prüfung fehlgeschlagen).")
-        if len(hdr.get("trackSeconds") or []) != len(units):
-            raise BuildError(f"Kapitelzahl stimmt nicht: {len(hdr.get('trackSeconds') or [])} statt {len(units)}.")
+        # selbst nachsehen statt TeddyCloud zu fragen: Kopf, Prüfsumme und Zahl der Kapitel
+        compat.encode(inputs, f"{config.TM_SUB}/build/{tmp_name}", total,
+                      lambda: media.taf_ok(tmp_abs) and len(media.taf_info(tmp_abs)["chapters"]) == len(units))
+        info = media.taf_info(tmp_abs)
         final_name = f"{t['uid'][-4:].lower()}-{media.slugify(t['name'], 40)}.taf"
         os.replace(tmp_abs, os.path.join(config.BUILD_DIR, final_name))
     finally:
@@ -197,9 +201,9 @@ def build(t, units):
     with db.tx() as c:
         c.execute("""UPDATE tonies SET built_key=?, built_source=?, built_audio_id=?, built_hash=?, built_seconds=?,
                      hint_until=?, built_at=strftime('%s','now') WHERE id=?""",
-                  (desired(t)["key"], new_source, hdr.get("audioId"), (hdr.get("sha1Hash") or "").upper(),
-                   json.dumps(hdr.get("trackSeconds")), time.time() + 15 * 60, t["id"]))
-    log.info("Gebaut: %s (%s) -> %s, audio_id=%s", t["name"], t["uid"], final_name, hdr.get("audioId"))
+                  (desired(t)["key"], new_source, info["audio_id"], info["sha1"].upper(),
+                   json.dumps([round(start) for start, _ in info["chapters"]]), time.time() + 15 * 60, t["id"]))
+    log.info("Gebaut: %s (%s) -> %s, audio_id=%s", t["name"], t["uid"], final_name, info["audio_id"])
     return old_source, new_source
 
 
@@ -222,17 +226,31 @@ def remove_sidecar(p):
         os.remove(p + ".json")
 
 
+def before_us(ruid):
+    """Was die Figur hatte, bevor sie hier eingerichtet wurde (leer, wenn es das nicht mehr gibt)."""
+    old = journal.original(ruid) or {}
+    source = old.get("source") or ""
+    path = lib_path(source)
+    ours = source.startswith(f"lib://{config.TM_SUB}/") or old.get("tonie_model", "").startswith(config.MODEL_PREFIX)
+    if ours or (path and not os.path.exists(path)) or not (source or old.get("tonie_model")):
+        return {"source": "", "tonie_model": ""}
+    return old
+
+
 def reconcile(tid, force=False):
     t = db.q1("SELECT * FROM tonies WHERE id=?", (tid,))
     if not t:
         return
     ruid, model = tc.uid_to_ruid(t["uid"]), model_for(t["uid"])
+    if tc.STATE["ok"] is False:         # gar nicht erst versuchen; sobald TeddyCloud wieder da ist, geht es weiter
+        raise tc.TCError(tc.STATE["error"] or "TeddyCloud nicht erreichbar")
+    compat.guard()
 
     if t["deleted_at"]:
         if t["applied_key"] != "deleted" or force:
             info = tc.tag_info(ruid)
             if (info.get("tonieInfo") or {}).get("model") == model or info.get("source") == t["built_source"]:
-                tc.content_set(ruid, source="", tonie_model="")
+                tc.content_set(ruid, "release", **before_us(ruid))
             tc.custom_delete([model])
             tc.reload_tonies()
             with db.tx() as c:
@@ -286,6 +304,8 @@ class Worker(threading.Thread):
         self.cv = threading.Condition()
         self.due = {}      # tonie_id -> (zeitpunkt, force)
         self.current = None
+        self.fails = {}
+        self.beat = time.time()
 
     def mark(self, tid, delay=None, force=False):
         delay = config.DEBOUNCE_S if delay is None else delay
@@ -300,6 +320,11 @@ class Worker(threading.Thread):
     def mark_all(self, delay=0, force=False):
         for r in db.q("SELECT id FROM tonies"):
             self.mark(r["id"], delay, force)
+
+    def overdue(self):
+        """Sekunden, die der älteste fällige Auftrag schon wartet."""
+        with self.cv:
+            return max(0, time.time() - min((at for at, _ in self.due.values()), default=time.time()))
 
     def busy(self):
         return self.current is not None or bool(self.due)
@@ -318,20 +343,34 @@ class Worker(threading.Thread):
                     self.cv.wait(None if nxt is None else max(0.05, nxt - now))
                 self.current = tid
             try:
-                reconcile(tid, force)
-            except tc.TCError as e:
-                log.error("Tonie %s: %s", tid, e)
-                set_status(tid, "error", str(e))
-                self.mark(tid, 60)  # TeddyCloud evtl. kurz weg -> später erneut
-                set_status(tid, "error", str(e) + " Neuer Versuch in 1 Minute.")
-            except BuildError as e:
-                log.error("Tonie %s: %s", tid, e)
-                set_status(tid, "error", str(e))
-            except Exception as e:
-                log.error("Tonie %s: unerwarteter Fehler\n%s", tid, traceback.format_exc())
-                set_status(tid, "error", f"Bauen fehlgeschlagen: {e}")
+                self.step(tid, force)
+            except Exception:       # z. B. Datenbank gerade gesperrt oder Platte voll: der Thread muss weiterlaufen
+                log.exception("Tonie %s", tid)
+                self.mark_quietly(tid, 300)
             finally:
                 self.current = None
+            self.beat = time.time()
+
+    def mark_quietly(self, tid, delay):
+        with self.cv:
+            self.due.setdefault(tid, (time.time() + delay, False))
+
+    def step(self, tid, force):
+        try:
+            reconcile(tid, force)
+            self.fails.pop(tid, None)
+        except tc.TCError as e:
+            # Verbindung weg: jede Minute. Lehnt TeddyCloud etwas ab: immer seltener, höchstens alle 30 Minuten.
+            n = self.fails[tid] = 0 if tc.STATE["ok"] is False else self.fails.get(tid, 0) + 1
+            log.error("Tonie %s: %s", tid, e)
+            self.mark_quietly(tid, min(60 * 2 ** max(0, n - 1), 1800))
+            set_status(tid, "error", f"{e} {RETRY}")
+        except (BuildError, taf.TafError) as e:
+            log.error("Tonie %s: %s", tid, e)
+            set_status(tid, "error", str(e))
+        except Exception as e:
+            log.error("Tonie %s: unerwarteter Fehler\n%s", tid, traceback.format_exc())
+            set_status(tid, "error", f"Bauen fehlgeschlagen: {e}")
 
 
 worker = Worker()

@@ -181,7 +181,6 @@ def test_copy_paste(cats):
 
 
 def test_chat_creates_categories(cats):
-    import json
     a = add_media("Der Bagger baggert")
     b = add_media("Tatütata die Feuerwehr")
     x = add_media("Ganz was anderes")

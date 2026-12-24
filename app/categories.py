@@ -277,7 +277,7 @@ def _new_cats(data, cats):
     raw = data.get("new_categories") or data.get("newCategories") or [] if isinstance(data, dict) else []
     have = {c["name"].casefold() for c in cats}
     out, seen = [], set()
-    for i, n in enumerate(raw if isinstance(raw, list) else []):
+    for n in raw if isinstance(raw, list) else []:
         if not isinstance(n, dict):
             continue
         name = re.sub(r"\s+", " ", str(n.get("name") or "")).strip()[:40]

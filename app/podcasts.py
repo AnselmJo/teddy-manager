@@ -50,7 +50,10 @@ def _dur(text):
 
 
 def parse_feed(url):
-    root = ET.fromstring(security.fetch(url, 30, UA))
+    raw = security.fetch(url, 30, UA)
+    if b"<!ENTITY" in raw:              # braucht kein Podcast, damit lassen sich aber XML-Leser überlasten
+        raise ValueError("Kein RSS-Feed")
+    root = ET.fromstring(raw)   # noqa: S314
     ch = root.find("channel")
     if ch is None:
         raise ValueError("Kein RSS-Feed")

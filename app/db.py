@@ -1,10 +1,15 @@
 import glob
+import json
+import logging
 import os
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 
-from . import config
+from . import config, vault
+
+log = logging.getLogger("db")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS images(
@@ -72,7 +77,33 @@ def connect():
     c = sqlite3.connect(config.DB_PATH, timeout=30)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA foreign_keys=ON")
+    c.execute("PRAGMA synchronous=NORMAL")      # mit WAL sicher gegen Beschädigung und schont die SD-Karte
     return c
+
+
+_local = threading.local()
+_generation = [0]       # steigt, wenn die Datei ausgetauscht wurde (Wiederherstellen) -> Leseverbindungen neu öffnen
+
+
+def _reader():
+    """Eine Leseverbindung je Thread. Eine Verbindung je Abfrage kostete bei großen Bibliotheken Sekunden."""
+    c = getattr(_local, "c", None)
+    if c is None or _local.generation != _generation[0]:
+        if c is not None:
+            c.close()
+        c = connect()
+        c.isolation_level = None
+        c.execute("PRAGMA query_only=ON")
+        _local.c, _local.generation = c, _generation[0]
+    return c
+
+
+def reopen():
+    _generation[0] += 1
+
+
+def generation():
+    return _generation[0]
 
 
 @contextmanager
@@ -89,8 +120,8 @@ def tx():
 
 
 def q(sql, args=()):
-    with tx() as c:
-        return [dict(r) for r in c.execute(sql, args).fetchall()]
+    """Lesen (Schreiben immer über tx)."""
+    return [dict(r) for r in _reader().execute(sql, args).fetchall()]
 
 
 def q1(sql, args=()):
@@ -188,31 +219,121 @@ CREATE TABLE IF NOT EXISTS import_jobs(
   created REAL NOT NULL,
   updated REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS journal(
+  id INTEGER PRIMARY KEY,
+  ts REAL NOT NULL,
+  ruid TEXT NOT NULL,              -- betroffene Figur
+  action TEXT NOT NULL,            -- content | release | undo
+  before TEXT NOT NULL,            -- JSON: Zustand in TeddyCloud davor (source, tonie_model, live, nocloud)
+  after TEXT NOT NULL,
+  first INTEGER NOT NULL DEFAULT 0 -- 1 = Zustand, bevor der Teddy Manager die Figur zum ersten Mal geändert hat
+);
+CREATE TABLE IF NOT EXISTS notices(
+  id INTEGER PRIMARY KEY,
+  ts REAL NOT NULL,
+  kind TEXT NOT NULL,              -- Schlüssel aus watch.KINDS
+  info TEXT NOT NULL DEFAULT '',
+  resolved INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS journal_ruid ON journal(ruid, id);
+CREATE INDEX IF NOT EXISTS tag_events_ruid ON tag_events(ruid, ts);
+CREATE INDEX IF NOT EXISTS playlist_media ON playlist(media_id);
 """
+
+# Steigt mit jeder Änderung an Tabellen. Vor einer Umstellung wird gesichert (update.sh rollt nur das Programm zurück).
+SCHEMA_VERSION = 2
+
+
+def _healthy(path):
+    """Datei lesbar und in sich stimmig? (quick_check dauert auch auf dem Raspberry Pi unter einer Sekunde)"""
+    try:
+        c = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+        try:
+            return c.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok"
+        finally:
+            c.close()
+    except sqlite3.DatabaseError:
+        return False
+
+
+def backups():
+    """Sicherungen, neueste zuerst."""
+    return sorted(glob.glob(os.path.join(config.BACKUP_DIR, "*.sqlite")), key=os.path.getmtime, reverse=True)
+
+
+def _repair():
+    """Beschädigte Datenbank (Stromausfall, SD-Karte) durch die letzte gute Sicherung ersetzen. Die beschädigte Datei bleibt liegen."""
+    if not os.path.exists(config.DB_PATH) or _healthy(config.DB_PATH):
+        return None
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for suffix in ("", "-wal", "-shm"):
+        if os.path.exists(config.DB_PATH + suffix):
+            os.replace(config.DB_PATH + suffix, os.path.join(config.DATA_DIR, f"damaged-{stamp}.sqlite{suffix}"))
+    good = next((b for b in backups() if _healthy(b)), None)
+    if good:
+        _copy(good, config.DB_PATH)
+    log.error("Datenbank beschädigt (gesichert als damaged-%s.sqlite), wiederhergestellt aus: %s", stamp, good or "– keine Sicherung –")
+    return {"ts": time.time(), "from": os.path.basename(good) if good else ""}
+
+
+def _copy(source, target):
+    """Konsistente Kopie über die SQLite-Sicherung, erst am Ende unter dem richtigen Namen."""
+    src, dst = sqlite3.connect(source, timeout=30), sqlite3.connect(target + ".tmp")
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    os.replace(target + ".tmp", target)
 
 
 def init():
     os.makedirs(config.DATA_DIR, exist_ok=True)
     os.makedirs(config.BACKUP_DIR, exist_ok=True)
+    repaired = _repair()
+    existed = os.path.exists(config.DB_PATH)
     c = connect()
+    version = c.execute("PRAGMA user_version").fetchone()[0]
+    if existed and version < SCHEMA_VERSION and c.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+        _copy(config.DB_PATH, os.path.join(config.BACKUP_DIR, f"schema{version}-{time.strftime('%Y%m%d-%H%M%S')}.sqlite"))
+    if version > SCHEMA_VERSION:        # nach einem Rückschritt; Spalten kommen nur dazu, ältere Versionen laufen damit weiter
+        log.warning("Datenbank stammt von einer neueren Version (%s > %s)", version, SCHEMA_VERSION)
     c.execute("PRAGMA journal_mode=WAL")
     c.executescript(SCHEMA)
+    for table, col, decl in MIGRATIONS:
+        if table in {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")} and \
+                col not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
     c.executescript(EXTRA_SCHEMA)
     c.execute("UPDATE import_jobs SET status='queued' WHERE status='running'")  # nach Neustart fortsetzen
-    for table, col, decl in MIGRATIONS:
-        if col not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}:
-            c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
     c.execute("UPDATE media SET origin='library' WHERE origin='upload' AND path NOT LIKE ?", (config.TM_SUB + "/%",))
+    if version < SCHEMA_VERSION:
+        c.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     c.commit()
     c.close()
+    reopen()
+    for r in q(f"SELECT key, value FROM settings WHERE key IN ({','.join('?' * len(SEALED))})", SEALED):
+        if r["value"] and not r["value"].startswith(vault.MARK):       # aus Versionen vor 1.0
+            set_setting(r["key"], r["value"])
+    if repaired:
+        set_setting("repaired", json.dumps(repaired))
+
+
+SEALED = ("tc_pass", "ai_key", "yt_token", "notify_url")     # liegen verschlüsselt in der Datenbank (vault)
+SECRETS = ("secret", "pin_hash", *SEALED)                    # verlassen das Gerät nie, auch nicht in einer Sicherung
 
 
 def get_setting(key, default=None):
     r = q1("SELECT value FROM settings WHERE key=?", (key,))
-    return r["value"] if r else default
+    value = r["value"] if r else None
+    if key in SEALED:
+        value = vault.unseal(value)
+    return default if value is None else value
 
 
 def set_setting(key, value):
+    if key in SEALED and value is not None:
+        value = vault.seal(str(value))
     with tx() as c:
         if value is None:
             c.execute("DELETE FROM settings WHERE key=?", (key,))
@@ -222,31 +343,46 @@ def set_setting(key, value):
 
 
 def backup(keep=14):
-    """Tägliche Sicherung per SQLite-Backup-API (konsistent auch während Schreibzugriffen)."""
+    """Tägliche Sicherung (konsistent auch während Schreibzugriffen); geprüft, bevor ältere wegfallen."""
     target = os.path.join(config.BACKUP_DIR, time.strftime("db-%Y%m%d.sqlite"))
-    src = connect()
-    dst = sqlite3.connect(target + ".tmp")
-    src.backup(dst)
-    dst.close()
-    src.close()
-    os.replace(target + ".tmp", target)
-    for old in sorted(glob.glob(os.path.join(config.BACKUP_DIR, "db-*.sqlite")))[:-keep]:
-        os.remove(old)
+    _copy(config.DB_PATH, target)
+    if not _healthy(target):
+        raise RuntimeError("Sicherung der Datenbank ist fehlerhaft")
+    for pattern, n in (("db-*.sqlite", keep), ("schema*.sqlite", 5), ("restore-*.sqlite", 3)):
+        for old in sorted(glob.glob(os.path.join(config.BACKUP_DIR, pattern)), key=os.path.getmtime)[:-n]:
+            os.remove(old)
     return target
 
 
-SECRETS = ("secret", "pin_hash", "tc_pass", "ai_key", "yt_token")
-
-
 def export(target):
-    """Kopie ohne Geheimnisse."""
-    src, dst = connect(), sqlite3.connect(target + ".tmp")
-    src.backup(dst)
-    src.close()
+    """Kopie ohne Geheimnisse. Auch die verschlüsselte Sicherung enthält sie nicht: Ohne PIN darf sie jeder im Heimnetz anfordern
+    und das Passwort dafür selbst wählen."""
+    _copy(config.DB_PATH, target)
+    dst = sqlite3.connect(target)
     dst.execute("PRAGMA journal_mode=DELETE")
     dst.execute(f"DELETE FROM settings WHERE key IN ({','.join('?' * len(SECRETS))})", SECRETS)
     dst.commit()
     dst.execute("VACUUM")        # gelöschte Werte stehen sonst noch in freien Seiten
     dst.close()
-    os.replace(target + ".tmp", target)
     return target
+
+
+def replace_with(source):
+    """Inhalt durch den einer anderen Datenbank ersetzen (Wiederherstellen). Der bisherige Stand wird vorher gesichert.
+    Offene Verbindungen bleiben gültig, weil SQLite in die vorhandene Datei schreibt."""
+    if not _healthy(source):
+        raise ValueError("Die Sicherung ist beschädigt.")
+    current = {k: get_setting(k) for k in SECRETS}
+    kept = os.path.join(config.BACKUP_DIR, f"restore-{time.strftime('%Y%m%d-%H%M%S')}.sqlite")
+    _copy(config.DB_PATH, kept)
+    src, dst = sqlite3.connect(source), connect()
+    try:
+        src.backup(dst)
+    finally:
+        src.close()
+        dst.close()
+    init()
+    for k, v in current.items():        # stehen in keiner Sicherung – sonst wäre z. B. die PIN danach aus
+        if v is not None and get_setting(k) is None:
+            set_setting(k, v)
+    return kept

@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app import categories, config, db, logproxy, main, media, podcasts, security, youtube
+from app import categories, config, db, helper, main, media, podcasts, security, youtube
 
 HOST = "192.168.1.10:8090"
 
@@ -161,10 +161,10 @@ def test_log_service_is_no_target(monkeypatch):
 
 def test_log_service_gives_out_logs_only():
     ok = "/containers/teddycloud/logs"
-    assert logproxy.docker_path(ok + "?since=5&follow=1&tail=x") == ok + "?stdout=1&stderr=1&timestamps=1&since=5"
+    assert helper.docker_path(ok + "?since=5&follow=1&tail=x") == ok + "?stdout=1&stderr=1&timestamps=1&since=5"
     for bad in ("/containers/json", "/containers/teddycloud/json", "/containers/other/logs", "/containers/teddycloud/../other/logs",
                 "/containers/teddycloud%2F..%2Fother/logs", ok + "?since=5%26x=1", ok + "/", "/"):
-        assert logproxy.docker_path(bad) is None, bad
+        assert helper.docker_path(bad) is None, bad
 
 
 def test_pictures():

@@ -21,7 +21,7 @@ import time
 
 import httpx
 
-from . import config, db
+from . import config, db, journal
 
 log = logging.getLogger("tc")
 
@@ -171,7 +171,7 @@ def request(method, path, *, params=None, data=None, json_body=None, content=Non
             STATE["auth"] = True
             try:
                 login()
-            except AuthRequired as e:
+            except AuthRequired:
                 _mark(True)
                 STATE["auth"] = True
                 raise
@@ -197,6 +197,22 @@ def _call(method, path, *, params=None, data=None, json_body=None, content=None,
     return r
 
 
+class Unexpected(TCError):
+    """TeddyCloud antwortet, aber anders als bisher (z. B. nach einem Update). Dann lieber nichts tun als raten."""
+
+
+def _json(r, what, key=None, kind=list):
+    """Antwort lesen und prüfen, ob sie so aussieht, wie wir sie kennen."""
+    try:
+        data = r.json()
+        value = data if key is None else data[key]
+        if not isinstance(value, kind):
+            raise TypeError(type(value).__name__)
+        return [x for x in value if isinstance(x, dict)] if kind is list else value
+    except (ValueError, KeyError, TypeError) as e:
+        raise Unexpected(f"TeddyCloud antwortet anders als erwartet ({what}).") from e
+
+
 def uid_to_ruid(uid):
     b = bytes.fromhex(uid)
     return b[::-1].hex()
@@ -207,7 +223,7 @@ def ruid_to_uid(ruid):
 
 
 def tag_index():
-    return _call("GET", "/api/getTagIndex").json().get("tags", [])
+    return _json(_call("GET", "/api/getTagIndex"), "getTagIndex", "tags")
 
 
 def tag_info(ruid):
@@ -217,12 +233,32 @@ def tag_info(ruid):
         return {}
     if r.status_code != 200:
         raise TCError(f"TeddyCloud GET /api/getTagInfo -> HTTP {r.status_code}{_reason(r)}")
-    return r.json().get("tagInfo") or {}
+    return _json(r, "getTagInfo", "tagInfo", dict)
 
 
-def content_set(ruid, **fields):
+def _content_set(ruid, **fields):
     data = {k: ("true" if v is True else "false" if v is False else str(v)) for k, v in fields.items()}
     _call("POST", f"/content/json/set/{ruid}", data=data, idempotent=True)
+
+
+def content_state(info):
+    """Das, was der Teddy Manager an einer Figur ändert, so wie es gerade in TeddyCloud steht."""
+    return {"source": info.get("source") or "", "tonie_model": (info.get("tonieInfo") or {}).get("model") or "",
+            "live": bool(info.get("live")), "nocloud": bool(info.get("nocloud"))}
+
+
+def content_set(ruid, action="content", **fields):
+    """Figur in TeddyCloud ändern: vorher merken, was dort stand (journal, für „zurück“ und die Deinstallation), hinterher
+    nachsehen, ob es angekommen ist."""
+    before = content_state(tag_info(ruid))
+    after = {**before, **fields}
+    if before != after:
+        journal.add(ruid, action, before, after)
+    _content_set(ruid, **fields)
+    if "source" in fields:
+        got = tag_info(ruid)
+        if got and (got.get("source") or "") != fields["source"]:
+            raise Unexpected("TeddyCloud hat die Änderung an der Figur nicht übernommen.")
 
 
 def encode(sources, target, timeout):
@@ -234,7 +270,7 @@ def encode(sources, target, timeout):
 
 
 def file_index(path):
-    return _call("GET", "/api/fileIndexV2", params={"special": "library", "path": path}).json().get("files", [])
+    return _json(_call("GET", "/api/fileIndexV2", params={"special": "library", "path": path}), "fileIndexV2", "files")
 
 
 def custom_upsert(entry):
@@ -258,7 +294,7 @@ def reload_tonies():
 
 
 def boxes():
-    return _call("GET", "/api/getBoxes").json().get("boxes", [])
+    return _json(_call("GET", "/api/getBoxes"), "getBoxes", "boxes")
 
 
 def box_setting(box_id, key):
@@ -282,7 +318,31 @@ def save_settings():
 
 
 def version():
-    return _call("GET", "/api/settings/get/internal.version.id", timeout=8).text.strip()[:40]
+    text = _call("GET", "/api/settings/get/internal.version.id", timeout=8).text.strip()
+    return "" if text.startswith("<") else text[:40]
+
+
+def has_json_store():
+    """Eigener Speicher in TeddyCloud (nach 0.7.1). Unbekannte Adressen beantwortet TeddyCloud mit einer HTML-Seite."""
+    r = request("GET", "/api/jsonStore/teddy-manager")
+    text = r.text.strip()
+    return r.status_code in (200, 404) and bool(text) and not text.startswith("<")
+
+
+def events():
+    """Live-Ereignisse als (Name, Daten). Endet mit einer Ausnahme, wenn die Verbindung abbricht.
+    Nur für Versionen mit has_json_store(): In älteren kann eine dauerhafte Verbindung TeddyCloud blockieren."""
+    with httpx.Client(base_url=config.TC_URL, headers=auth_headers(), timeout=httpx.Timeout(45, connect=5)) as c:   # Lebenszeichen alle 15 s
+        with c.stream("GET", "/api/sse") as r:
+            if r.status_code != 200:
+                raise TCError(f"TeddyCloud GET /api/sse -> HTTP {r.status_code}")
+            for line in r.iter_lines():
+                if line.startswith("data:"):
+                    try:
+                        d = json.loads(line[5:])
+                        yield d["type"], d.get("data")
+                    except (ValueError, KeyError, TypeError):
+                        continue
 
 
 def update_tonies_json():
@@ -293,7 +353,7 @@ def update_tonies_json():
 def ping():
     """Erreichbarkeit prüfen und Version merken (für Statusanzeige und Überwachung)."""
     try:
-        STATE["version"] = version()
+        STATE["version"] = version() or "?"      # „?“: erreichbar, sagt aber nicht, welche Version
         return True
     except AuthRequired:
         return True
@@ -301,10 +361,20 @@ def ping():
         return False
 
 
+_pings = []
+
+
+def on_ping(cb):
+    """cb() nach jeder regelmäßigen Prüfung der Verbindung."""
+    _pings.append(cb)
+
+
 def _monitor():
     while True:
         try:
             ping()
+            for cb in list(_pings):
+                cb()
         except Exception:
             log.exception("TeddyCloud-Überwachung")
         time.sleep(30 if STATE["ok"] else 10)
