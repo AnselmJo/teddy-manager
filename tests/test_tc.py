@@ -145,3 +145,36 @@ def test_teddycloud_is_found(address, monkeypatch):
     assert tc.find() and config.TC_URL == address
     monkeypatch.setattr(config, "TC_URL_FIXED", True)
     assert not tc.find()                                    # in der Compose-Datei festgelegt
+
+
+@pytest.mark.parametrize("status, answer, ok", [(200, {"enabled": True, "loggedIn": False, "userCount": 1}, True),
+                                                (401, {"enabled": True, "loggedIn": False, "userCount": 1}, False),
+                                                (200, {"meta": {"rc": "error"}}, False), (200, [], False), (200, 5, False)])
+def test_other_services_get_no_password(monkeypatch, status, answer, ok):
+    """Auch andere Dienste auf Port 80 oder 8443 antworten auf alles mit 401."""
+    def reply(request):
+        return httpx.Response(status, json=answer) if request.url.path == "/api/auth/status" else httpx.Response(401, json={})
+    real = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **k: real(base_url=k["base_url"], transport=httpx.MockTransport(reply)))
+    assert tc._is_teddycloud("http://fremd") is ok
+
+
+def test_password_only_for_its_address(address, monkeypatch):
+    monkeypatch.setenv("TC_USER", "")
+    monkeypatch.setenv("TC_PASS", "")
+    for k, v in (("tc_user", "papa"), ("tc_pass", "geheim"), ("tc_login_url", "http://a")):
+        db.set_setting(k, v)
+    try:
+        monkeypatch.setattr(config, "TC_URL", "http://a")
+        assert tc.credentials() == ("papa", "geheim")
+        monkeypatch.setattr(config, "TC_URL", "http://b")           # von selbst gefunden, nachdem die erste weg war
+        assert tc.credentials() == ("", "")
+        monkeypatch.setattr(config, "TC_URL_FIXED", True)
+        db.set_setting("tc_url", "http://alt")
+        monkeypatch.setenv("TC_USER", "compose")
+        assert tc.credentials() == ("papa", "geheim")
+        db.set_setting("tc_user", None)
+        assert tc.credentials()[0] == "compose"
+    finally:
+        for k in ("tc_user", "tc_pass", "tc_login_url"):
+            db.set_setting(k, None)

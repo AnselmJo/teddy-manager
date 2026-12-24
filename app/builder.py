@@ -286,7 +286,7 @@ def reconcile(tid, force=False):
         source = t["built_source"]
         # Übernommene Figuren liegen woanders in der Bibliothek und gehören uns nicht; bei geteiltem Ordner einmal je Bau nachsehen
         if source.startswith(OWN) and (t["sent_hash"] != t["built_hash"] or transfer.STATE["library"] is not True):
-            transfer.deliver("library", os.path.basename(source), new=t["sent_hash"] != t["built_hash"])
+            transfer.deliver("library", os.path.basename(source), new=t["sent_hash"] != t["built_hash"], sha=t["built_hash"] or "")
             with db.tx() as c:
                 c.execute("UPDATE tonies SET sent_hash=? WHERE id=?", (t["built_hash"], tid))
     elif d["kind"] == "radio":

@@ -535,5 +535,7 @@
  "updNightly": "Mettre à jour automatiquement la nuit",
  "updNightlyText": "Vers 4 h, après une sauvegarde. Si la nouvelle version ne démarre pas, l’ancienne revient.",
  "updBy": "Les nouvelles versions s’installent dans {x}.",
- "updDocker": "Pour mettre à jour, télécharge la nouvelle image et recrée le conteneur. Tes données restent dans le volume."
+ "updDocker": "Pour mettre à jour, télécharge la nouvelle image et recrée le conteneur. Tes données restent dans le volume.",
+ "recordKept": "Ton enregistrement est toujours là. Touche de nouveau « S’enregistrer » pour le garder.",
+ "recordFile": "Garder le fichier"
 }

@@ -118,7 +118,8 @@ class FakeTeddyCloud:
                     continue
                 f = {"name": e.name, "date": int(e.stat().st_mtime), "size": e.stat().st_size, "isDir": e.is_dir()}
                 if e.name.endswith(".taf") and media.taf_ok(e.path):
-                    f["tafHeader"] = {"valid": True, "trackSeconds": [s for s, _ in media.taf_info(e.path)["chapters"]]}
+                    info = media.taf_info(e.path)
+                    f["tafHeader"] = {"valid": True, "sha1Hash": info["sha1"].lower(), "trackSeconds": [s for s, _ in info["chapters"]]}
                 out.append(f)
             return {"files": out}
 

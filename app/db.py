@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS playlist(
   PRIMARY KEY(tonie_id, pos)
 );
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS uploads(area TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(area, name));
 """
 
 
@@ -328,7 +329,8 @@ def init():
 
 
 SEALED = ("tc_pass", "ai_key", "yt_token", "notify_url")     # liegen verschlüsselt in der Datenbank (vault)
-SECRETS = ("secret", "pin_hash", "marker", *SEALED)          # verlassen das Gerät nie, auch nicht in einer Sicherung
+SECRETS = ("secret", "pin_hash", *SEALED)                    # verlassen das Gerät nie, auch nicht in einer Sicherung
+HERE = ("tc_url", "tc_user", "tc_login_url")                 # wo TeddyCloud steht, weiß nur dieses Gerät, nicht die Sicherung eines anderen
 
 
 def get_setting(key, default=None):
@@ -405,7 +407,9 @@ def replace_with(source):
         raise ValueError("Die Sicherung ist beschädigt.")
     _clean(source)
     current, ai_url = {k: get_setting(k) for k in SECRETS}, get_setting("ai_url")
+    here = {k: get_setting(k) for k in HERE}
     journal = q("SELECT ts, ruid, action, before, after, first FROM journal")
+    uploads = q("SELECT area, name FROM uploads")
     kept = os.path.join(config.BACKUP_DIR, f"restore-{time.strftime('%Y%m%d-%H%M%S')}.sqlite")
     _copy(config.DB_PATH, kept)
     src, dst = sqlite3.connect(source), connect()
@@ -420,8 +424,11 @@ def replace_with(source):
     for k, v in current.items():        # stehen in keiner Sicherung – sonst wäre z. B. die PIN danach aus
         if v is not None:
             set_setting(k, v)
+    for k, v in here.items():
+        set_setting(k, v)
     with tx() as c:                     # nachsehen, was TeddyCloud wirklich hat; und was die Figuren vor uns hatten, weiß der bisherige Stand besser als eine alte Sicherung
         c.execute("UPDATE tonies SET sent_hash=''")
+        c.executemany("INSERT OR IGNORE INTO uploads(area,name) VALUES(:area,:name)", uploads)
         c.executemany("DELETE FROM journal WHERE ruid=?", [(r,) for r in {j["ruid"] for j in journal}])
         c.executemany("INSERT INTO journal(ts,ruid,action,before,after,first) VALUES(:ts,:ruid,:action,:before,:after,:first)", journal)
     return kept

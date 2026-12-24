@@ -54,10 +54,13 @@ def verify():
 
 
 def credentials():
-    if db.get_setting("tc_url"):        # in der App gewählt: Zugangsdaten aus der Compose-Datei gehören zu einer anderen Adresse
-        return (db.get_setting("tc_user") or "").strip(), db.get_setting("tc_pass") or ""
-    return ((db.get_setting("tc_user") or os.environ.get("TC_USER", "")).strip(),
-            db.get_setting("tc_pass") or os.environ.get("TC_PASS", ""))
+    user, pw = (db.get_setting("tc_user") or "").strip(), db.get_setting("tc_pass") or ""
+    if not config.TC_URL_FIXED:
+        if db.get_setting("tc_login_url") not in (None, config.TC_URL):     # für eine andere Adresse eingetragen, geht nur dorthin
+            user = pw = ""
+        if db.get_setting("tc_url"):    # in der App gewählt: Zugangsdaten aus der Compose-Datei gehören zu einer anderen Adresse
+            return user, pw
+    return user or os.environ.get("TC_USER", "").strip(), pw or os.environ.get("TC_PASS", "")
 
 
 def _client(timeout=None):
@@ -459,10 +462,11 @@ def _is_teddycloud(url):
     try:
         with httpx.Client(base_url=url, timeout=httpx.Timeout(6, connect=2), verify=not url.startswith("https:")) as c:
             r = c.get("/api/settings/get/internal.version.id")
-            if r.status_code == 401:        # Anmeldung nötig
-                return isinstance(c.get("/api/auth/status").json(), dict)
+            if r.status_code == 401:        # Anmeldung nötig. Andere Dienste antworten auch so, dann bekämen sie das Passwort
+                r = c.get("/api/auth/status")
+                return r.status_code == 200 and {"enabled", "loggedIn", "userCount"} <= set(r.json())
             return r.status_code == 200 and bool(re.fullmatch(r"[\w.+-]{2,60}", r.text.strip()))
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
         return False
 
 
@@ -479,7 +483,7 @@ def use(text):
     for url in [f"{parts.scheme}://{parts.netloc}"] if "://" in text else [f"http://{parts.netloc}", f"https://{parts.netloc}", f"https://{parts.hostname}:8443"]:
         if _is_teddycloud(url):
             if url != config.TC_URL:
-                for key in ("tc_user", "tc_pass"):      # gehören zur bisherigen Adresse
+                for key in ("tc_user", "tc_pass", "tc_login_url"):      # gehören zur bisherigen Adresse
                     db.set_setting(key, None)
             _set(url)
             db.set_setting("tc_url", url)

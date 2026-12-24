@@ -1,10 +1,12 @@
 """Fertige Dateien über TeddyClouds Schnittstelle: hochladen, prüfen, aufräumen."""
 import os
+import threading
+import time
 
 import pytest
 from fake_teddycloud import FakeTeddyCloud
 
-from app import config, tc, transfer
+from app import config, media, tc, transfer
 
 
 @pytest.fixture()
@@ -128,3 +130,70 @@ def test_remove_everything(cloud):
     assert set(there(cloud)) == {"a.taf", "a.taf.json"}
     transfer.remove_all()
     assert os.listdir(cloud.library) == []
+
+
+def test_copied_folder_is_not_a_shared_one(cloud):
+    """TeddyCloud ist samt Ordnern umgezogen: Darin liegt noch unsere Datei von damals."""
+    transfer.look("library")
+    old = next(n for n in os.listdir(config.BUILD_DIR) if n.startswith(".tm-"))
+    build = os.path.join(cloud.library, "_teddy-manager", "build")
+    os.makedirs(build)
+    open(os.path.join(build, old), "w").close()
+    transfer.reset()                                    # neue Adresse
+    put("a.taf", b"x" * 5000)
+    transfer.deliver("library", "a.taf", new=True)
+    assert transfer.STATE["library"] is False and "a.taf" in there(cloud)
+    os.utime(os.path.join(config.BUILD_DIR, old), (1, 1))
+    transfer.reset()
+    transfer.look("library")
+    assert old not in os.listdir(config.BUILD_DIR)      # Altes sammelt sich nicht an
+
+
+def test_files_of_others_stay(cloud):
+    build = os.path.join(cloud.library, "_teddy-manager", "build")
+    os.makedirs(build)
+    with open(os.path.join(build, "anderer.taf"), "wb") as f:
+        f.write(b"nicht von uns")
+    put("a.taf", b"x" * 5000)
+    transfer.deliver("library", "a.taf", new=True)
+    transfer.remove("library", "anderer.taf")
+    transfer.tidy()
+    assert set(there(cloud)) == {"a.taf", "anderer.taf"}
+    transfer.remove_all()
+    assert there(cloud) == {"anderer.taf": b"nicht von uns"}
+
+
+def test_same_content_is_not_sent_again(cloud):
+    fixture = os.path.join(os.path.dirname(__file__), "fixtures", "three-chapters.taf")
+    with open(fixture, "rb") as f:
+        put("a.taf", f.read())
+    sha = media.taf_info(fixture)["sha1"]
+    transfer.deliver("library", "a.taf", new=True, sha=sha)
+    writes = len(cloud.writes)
+    transfer.reset()
+    transfer.deliver("library", "a.taf", new=True, sha=sha)
+    assert len(cloud.writes) == writes
+    transfer.deliver("library", "a.taf", new=True, sha="00" * 20)
+    assert len(cloud.writes) > writes
+
+
+def test_long_upload_blocks_nobody(cloud):
+    transfer.look("library")
+    started, go = threading.Event(), threading.Event()
+
+    def upload():
+        with transfer._lock:
+            started.set()
+            go.wait(20)
+    t = threading.Thread(target=upload)
+    t.start()
+    started.wait(5)
+    try:
+        began = time.time()
+        assert transfer.busy() and transfer.look("library") is False
+        transfer.reset()
+        assert time.time() - began < 5
+    finally:
+        go.set()
+        t.join()
+    assert not transfer.busy()

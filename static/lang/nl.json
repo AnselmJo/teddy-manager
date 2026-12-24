@@ -535,5 +535,7 @@
  "updNightly": "'s Nachts automatisch bijwerken",
  "updNightlyText": "Rond 4 uur, met eerst een back-up. Start de nieuwe versie niet, dan komt de oude terug.",
  "updBy": "Nieuwe versies installeer je in {x}.",
- "updDocker": "Haal voor een update de nieuwe image op en maak de container opnieuw aan. Je gegevens blijven in het volume."
+ "updDocker": "Haal voor een update de nieuwe image op en maak de container opnieuw aan. Je gegevens blijven in het volume.",
+ "recordKept": "Je opname is er nog. Tik weer op “Opnemen” om hem op te slaan.",
+ "recordFile": "Als bestand bewaren"
 }

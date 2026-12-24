@@ -129,3 +129,26 @@ def test_missing_database_comes_back_from_the_backup(own_folder):
         os.remove(f)
     db.init()
     assert names() == ["Meiner"] and db.get_setting("repaired")
+
+
+def test_teddyclouds_address_is_not_from_the_backup(tmp_path):
+    """Sicherung vom alten Gerät: Die Adresse dort hilft hier nicht, und Benutzer und Passwort passten nicht mehr zusammen."""
+    theirs = "INSERT OR REPLACE INTO settings VALUES('tc_url','http://alt'),('tc_user','alter')"
+    try:
+        db.replace_with(crafted(tmp_path, theirs))
+        assert db.get_setting("tc_url") is None and db.get_setting("tc_user") is None
+        db.set_setting("tc_url", "http://hier")
+        db.replace_with(crafted(tmp_path, theirs))
+        assert db.get_setting("tc_url") == "http://hier"
+    finally:
+        db.set_setting("tc_url", None)
+
+
+def test_uploads_after_the_backup_are_remembered(tmp_path):
+    old = crafted(tmp_path)
+    with db.tx() as c:
+        c.execute("INSERT INTO uploads(area,name) VALUES('library','neu.taf')")
+    db.replace_with(old)
+    assert db.q("SELECT name FROM uploads WHERE name='neu.taf'")
+    with db.tx() as c:
+        c.execute("DELETE FROM uploads")

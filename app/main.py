@@ -307,8 +307,10 @@ def tonies_cloud_switch(body: dict = Body(...)):
 @app.post("/api/teddycloud/address")
 def teddycloud_address(body: dict = Body(...)):
     need(not config.TC_URL_FIXED, "Die Adresse ist in der Compose-Datei festgelegt (TC_URL).")
+    before = config.TC_URL
     need(tc.use(str(body.get("url") or "")[:200]), "Unter dieser Adresse antwortet keine TeddyCloud.")
-    transfer.reset()
+    if config.TC_URL != before:
+        transfer.reset()
     tc.ping()
     compat.watch()
     worker.mark_all(0)
@@ -320,6 +322,7 @@ def teddycloud_login(body: dict = Body(...)):
     """Zugangsdaten, falls in TeddyCloud die Web-Anmeldung eingeschaltet ist (leer = keine Anmeldung)."""
     user = str(body.get("user") or "").strip()[:64]
     db.set_setting("tc_user", user or None)
+    db.set_setting("tc_login_url", config.TC_URL if user else None)
     if "password" in body:
         db.set_setting("tc_pass", str(body.get("password") or "") or None)
     tc._reset_client()
@@ -442,11 +445,12 @@ def settings_auto_update(body: dict = Body(...)):
 
 
 @app.get("/qr.svg")
-def qr_code(request: Request):
-    """Adresse dieser App als QR-Code, um sie auf dem Handy zu öffnen."""
+def qr_code(url: str = ""):
+    """Adresse dieser App als QR-Code, um sie auf dem Handy zu öffnen. url: So hat der Browser sie erreicht (hinter einem Proxy weiß nur er das)."""
     out = io.BytesIO()
-    url = config.PUBLIC_URL or f"{request.url.scheme}://{request.headers.get('host', '')}"
-    segno.make(url + "/", error="m", micro=False).save(out, kind="svg", border=4, scale=8, dark="#000", light="#fff")
+    m = re.fullmatch(r"https?://[\w.:\[\]-]{1,200}", url)
+    need(config.PUBLIC_URL or (m and security.host_allowed(security.hostname(url))), "Ungültige Adresse")
+    segno.make((config.PUBLIC_URL or url) + "/", error="m", micro=False).save(out, kind="svg", border=4, scale=8, dark="#000", light="#fff")
     return Response(out.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
 
 

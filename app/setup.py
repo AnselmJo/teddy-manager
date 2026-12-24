@@ -28,14 +28,15 @@ def _data():
 
 
 def _library():
-    transfer.listing("library", fresh=True)
-    return True, "" if transfer.STATE["library"] else "upload"
+    return True, "" if transfer.look("library") else "upload"
 
 
 def _pictures():
     fname = media.coin_image("#1e3a8a")
-    transfer.listing("custom_img", fresh=True)
-    transfer.deliver("custom_img", fname)
+    if not transfer.look("custom_img"):
+        if transfer.busy():             # nicht minutenlang auf einen großen Upload warten
+            return None, ""
+        transfer.deliver("custom_img", fname)
     r = httpx.get(f"{config.TC_URL}{config.IMG_TC_PREFIX}/{fname}", timeout=10, headers=tc.auth_headers(), verify=tc.verify())
     with open(os.path.join(config.IMG_DIR, fname), "rb") as f:
         return r.content == f.read(), f"HTTP {r.status_code}"

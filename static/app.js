@@ -1443,52 +1443,62 @@ function openGroup(g) {
     btn("trash-2", t("del"), () => deleteMedia(g.parts, g.album), "btn danger block"));
 }
 
-/* Selbst aufnehmen: vorlesen, singen, Grüße von Oma. Das Mikrofon gibt der Browser nur bei sicherer Verbindung frei. */
+/* Selbst aufnehmen: vorlesen, singen, Grüße von Oma. Das Mikrofon gibt der Browser nur bei sicherer Verbindung frei.
+   Eine Aufnahme geht nicht verloren: S.recording bleibt, bis sie in der Bibliothek ist oder jemand „Nochmal“ antippt. */
+addEventListener("beforeunload", (e) => { if (S.recording || S.recLive) e.preventDefault(); });
 async function openRecorder(progress) {
   const body = h("div", { class: "center" });
   const mic = window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia;
-  let stream, rec, timer, lock, src;
+  let stream, rec, timer, lock, src, asking = false;
   const release = () => {
-    clearInterval(timer);
-    if (rec && rec.state !== "inactive") { rec.onstop = null; rec.stop(); }
+    clearInterval(timer); S.recLive = false;
     if (stream) stream.getTracks().forEach((x) => x.stop());
     if (lock) lock.release().catch(() => {});
     if (src) URL.revokeObjectURL(src);
     stream = rec = lock = src = null;
   };
+  const closed = () => {        // versehentlich neben das Fenster getippt: aufhören, aber behalten
+    if (rec && rec.state !== "inactive") rec.stop(); else release();
+    if (S.recording || rec) toast(t("recordKept"), { ms: 6000 });
+  };
   const ready = () => {
-    release();
+    release(); S.recording = null;
     body.replaceChildren(h("p", { class: "muted" }, t("recordText")), h("button", { class: "rec-btn", "aria-label": t("record"), onclick: start }, icon("mic", "xl")));
   };
   const start = async () => {
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { toast(t("recordDenied"), { err: true }); return; }
+    if (asking) return;         // zweimal getippt: sonst liefe das erste Mikrofon ewig weiter
+    asking = true;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { toast(t("recordDenied"), { err: true }); return; } finally { asking = false; }
     if ($("#sheet").hidden || !body.isConnected) { release(); return; }
     if (navigator.wakeLock) navigator.wakeLock.request("screen").then((l) => { stream ? (lock = l) : l.release(); }, () => {});   // Bildschirm an lassen
     const parts = [], began = Date.now(), time = h("p", { class: "big rec-time", role: "timer" }, "0:00");
     rec = new MediaRecorder(stream, { audioBitsPerSecond: 128000 });
     rec.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
-    rec.onstop = () => { const type = (rec && rec.mimeType) || "audio/webm"; release(); done(new Blob(parts, { type })); };
-    rec.start(1000);
-    timer = setInterval(() => (time.textContent = fmt((Date.now() - began) / 1000)), 500);
+    rec.onstop = () => { const type = (rec && rec.mimeType) || "audio/webm"; release(); S.recording = new Blob(parts, { type }); if (body.isConnected && !$("#sheet").hidden) done(S.recording); };
+    rec.start(1000); S.recLive = true;
+    timer = setInterval(() => { time.textContent = fmt((Date.now() - began) / 1000); if (!body.isConnected) rec.stop(); }, 500);     // ein anderes Fenster kam dazwischen, z. B. die PIN
     const stop = h("button", { class: "rec-btn on", "aria-label": t("recordStop"), onclick: () => rec && rec.stop() }, icon("square", "xl"));
     body.replaceChildren(time, stop);
     stop.focus();
   };
   const done = (blob) => {
     src = URL.createObjectURL(blob);
-    const now = new Date();
+    const now = new Date(), problem = h("div", {});
     const name = h("input", { type: "text", maxlength: 100, value: `${t("recording")} ${now.toLocaleDateString()} ${now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` });
-    body.replaceChildren(h("audio", { controls: true, src, class: "rec-play" }), h("label", { class: "field" }, t("name"), name),
-      h("div", { class: "btns" }, btn("rotate-ccw", t("recordAgain"), ready), btn("check", t("save"), async () => {
-        const ext = blob.type.includes("mp4") ? ".m4a" : blob.type.includes("ogg") ? ".ogg" : ".webm";
+    body.replaceChildren(h("audio", { controls: true, src, class: "rec-play" }), h("label", { class: "field" }, t("name"), name), problem,
+      h("div", { class: "btns" }, btn("rotate-ccw", t("recordAgain"), ready), btn("check", t("save"), async (e) => {
+        const b = e.currentTarget, ext = blob.type.includes("mp4") ? ".m4a" : blob.type.includes("ogg") ? ".ogg" : ".webm";
         const file = new File([blob], (name.value.trim() || t("recording")).replace(/[\\/:]+/g, "-") + ext, { type: blob.type });
-        S.sheetClose = null; closeSheet(); release();
-        await doUpload([file], progress);
+        b.disabled = true;
+        if (await doUpload([file], progress)) { S.recording = null; if (body.isConnected) closeSheet(); return; }
+        b.disabled = false;     // Netz weg, Platte voll: noch einmal versuchen oder die Datei hier sichern
+        problem.replaceChildren(h("a", { class: "btn block", href: src, download: file.name }, icon("download"), t("recordFile")));
       }, "btn primary")));
   };
   openSheet(t("record"), body);
-  S.sheetClose = release;
-  if (mic) ready();
+  S.sheetClose = closed;
+  if (S.recording) done(S.recording);
+  else if (mic) ready();
   else body.replaceChildren(h("p", {}, t("recordNeedsHttps")), btn("lock", t("https"), () => { closeSheet(); location.hash = "#einstellungen/https"; }, "btn primary block"));
 }
 
@@ -1497,7 +1507,7 @@ const atDesk = () => matchMedia("(hover: hover) and (pointer: fine)").matches;
 function openQr() {
   const local = /^(localhost|127\.|\[::1\])/.test(location.host);
   openSheet(t("openOnPhone"), local ? h("p", {}, t("openOnPhoneLocal")) : h("div", { class: "center" },
-    h("img", { src: "/qr.svg", alt: location.origin, class: "qr" }), h("p", { class: "muted small" }, t("openOnPhoneText"))));
+    h("img", { src: `/qr.svg?url=${encodeURIComponent(location.origin)}`, alt: location.origin, class: "qr" }), h("p", { class: "muted small" }, t("openOnPhoneText"))));
 }
 
 async function doUpload(files, progress, album) {
@@ -1517,6 +1527,7 @@ async function doUpload(files, progress, album) {
   toast(dot(t("newN", { n: ok }), dup ? t("dupN", { n: dup }) : "", bad.length ? t("errN", { n: bad.length }) + ": " + bad.join("; ") : ""),
     { err: bad.length > 0, ms: bad.length ? 9000 : 3500 });
   viewLibrary();
+  return !bad.length;
 }
 
 function editMedia(m) {

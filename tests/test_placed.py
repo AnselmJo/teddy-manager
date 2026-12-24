@@ -117,9 +117,11 @@ def test_nightly_update(monkeypatch):
 
 def test_qr_code_of_this_address():
     c = TestClient(main.app, client=("127.0.0.1", 1), base_url="http://192.168.1.10:8090")
-    r = c.get("/qr.svg")
+    r = c.get("/qr.svg", params={"url": "http://192.168.1.10:8090"})
     assert r.status_code == 200 and r.headers["content-type"] == "image/svg+xml" and "<svg" in r.text
-    assert c.get("/qr.svg", headers={"Host": "192.168.1.11:8090"}).text != r.text
+    assert c.get("/qr.svg", params={"url": "https://teddy.local"}).text != r.text
+    for url in ("", "https://evil.example", "javascript:alert(1)", "http://192.168.1.10/pfad"):
+        assert c.get("/qr.svg", params={"url": url}).status_code == 400
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="braucht ffmpeg")

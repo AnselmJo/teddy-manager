@@ -535,5 +535,7 @@
  "updNightly": "Actualizar automáticamente por la noche",
  "updNightlyText": "Hacia las 4, con copia de seguridad previa. Si la nueva versión no arranca, vuelve la anterior.",
  "updBy": "Las nuevas versiones se instalan desde {x}.",
- "updDocker": "Para actualizar, descarga la nueva imagen y vuelve a crear el contenedor. Tus datos se quedan en el volumen."
+ "updDocker": "Para actualizar, descarga la nueva imagen y vuelve a crear el contenedor. Tus datos se quedan en el volumen.",
+ "recordKept": "Tu grabación sigue aquí. Toca «Grabar» otra vez para guardarla.",
+ "recordFile": "Guardar el archivo"
 }

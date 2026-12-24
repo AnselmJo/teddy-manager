@@ -442,7 +442,7 @@ def prepare_unit(media_row, start, end, loudnorm, cuts=(), gain=None):
             ln += (f":measured_I={measured['input_i']}:measured_TP={measured['input_tp']}"
                    f":measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}"
                    f":offset={measured['target_offset']}:linear=true")
-        filters.append(ln)
+        filters += [ln, "aresample=48000", "asetnsamples=n=4096:p=0"]       # loudnorm gibt sehr kurze Stücke als einen Block aus, den FLAC ablehnt
     if gain:   # Einschlafmodus: über die Gesamtdauer gleichmäßig leiser (t = Zeit in dieser Einheit)
         o, d, e = gain["o"], gain["d"], gain["e"]
         filters.append(f"volume='max({e:.3f},1-{1 - e:.3f}*min(1,(t+{o:.2f})/{d}))':eval=frame")
