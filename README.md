@@ -1,5 +1,11 @@
 # Teddy Manager
 
+[![CI](https://github.com/AnselmJo/teddy-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/AnselmJo/teddy-manager/actions/workflows/ci.yml)
+[![TeddyCloud](https://github.com/AnselmJo/teddy-manager/actions/workflows/e2e.yml/badge.svg)](https://github.com/AnselmJo/teddy-manager/actions/workflows/e2e.yml)
+[![Release](https://img.shields.io/github/v/release/AnselmJo/teddy-manager)](https://github.com/AnselmJo/teddy-manager/releases)
+[![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/AnselmJo/teddy-manager/badge)](https://scorecard.dev/viewer/?uri=github.com/AnselmJo/teddy-manager)
+
 Fill your own Tonies from your phone. Teddy Manager is a small web app that runs next to
 [TeddyCloud](https://github.com/toniebox-reverse-engineering/teddycloud): upload songs and stories, sort them with drag and
 drop, tap “Load onto Tonie” – and put the figure on the box.
@@ -24,7 +30,10 @@ The script asks Docker which folders, volumes and network your TeddyCloud uses, 
 `teddy-manager/docker-compose.yml` and starts it. TeddyCloud only gets a menu entry “Teddy Manager” (a small plugin). Then open `http://<server>:8090/` on your
 phone: the start page checks the connection and leads you to your first tonie.
 
-To update later, in the `teddy-manager` folder: `docker compose pull && docker compose up -d`.
+**Update:** *Settings → Updates* in the app, or `docker compose pull && docker compose up -d` in the `teddy-manager` folder.
+
+**Remove:** [`uninstall.sh`](uninstall.sh) gives every figure back what it had before, removes everything that was installed and asks
+before deleting your songs. `sh uninstall.sh -n` only shows what would happen.
 
 <details><summary>By hand, without the script</summary>
 
@@ -56,18 +65,37 @@ lines in the file.
   not used yet.
 - Your own categories, sorted by keywords, offline. Optional AI sorting: by copy and paste with any free chat, or with
   [Ollama](https://ollama.com) or another OpenAI-compatible API. Only title, artist and album are sent. Off by default.
+- Take over figures that already have content in TeddyCloud, without building them again.
 - Import by link (optional, off by default, see the [legal note](#import-by-link--legal-note)).
 
 **On the phone**
 - Play every custom tonie, and original ones whose content is on the server, with chapters, lock-screen controls and sleep timer.
 - **Kids view** with big tiles that children can't leave by accident.
-- Download single chapters (TeddyCloud 0.7.1+), or save a tonie to the phone for the road (needs https).
-- Installable as an app, light and dark mode, German and English, optional PIN.
+- Download single chapters (TeddyCloud 0.7.1+), or save a tonie to the phone for the road (needs [HTTPS](#https)).
+- Read a figure with an Android phone instead of putting it on a box (experimental, needs HTTPS and Chrome).
+- Installable as an app, light and dark mode, optional PIN. English, German, French, Spanish and Dutch.
 
 **Boxes and server**
 - Shows whether a box already has the current version of a tonie, and which figure was placed last (optional, reads TeddyCloud's log).
 - Volume, tap direction and LED per box, plus an evening schedule.
-- Old content stays until the new one is built and checked. Daily database backups, optional monthly updates with rollback.
+- Old content stays until the new one is built and checked. If TeddyCloud can't build a file, Teddy Manager does it itself.
+- Tells you when something is stuck, in the app, on your phone ([ntfy](https://ntfy.sh)) or through a webhook, e.g. to Home Assistant.
+  Metrics for Prometheus, off by default.
+- Daily database backups, one encrypted file for moving to another machine, update from the app with an automatic way back.
+
+## What is installed where
+
+| | What | Goes away with |
+|---|---|---|
+| Docker | containers `teddy-manager` and `teddy-manager-logs`, a network, a volume `teddy-manager_data` (or the folder `data/`) | `uninstall.sh` |
+| TeddyCloud's library | folder `_teddy-manager/` with your songs and the built tonies | `uninstall.sh`, asks first |
+| TeddyCloud's `custom_img` | folder `teddy-manager/` with pictures | `uninstall.sh`, asks first |
+| TeddyCloud's plugins | folder `teddy-manager/`, the menu entry | `uninstall.sh` |
+| TeddyCloud's data, through its API | source, title and picture of the figures **you** set up, entries `tm-…` in `tonies.custom.json`, volume and light per box if you change them | `uninstall.sh` restores the state from before |
+| The machine itself | nothing. Only if you run `scripts/autoupdate.sh on`: two lines in your crontab | `scripts/autoupdate.sh off` or `uninstall.sh` |
+
+Original tonies, certificates and TeddyCloud's own settings are never changed. Everything Teddy Manager changes about a figure is
+listed under *Settings → Status → Changes in TeddyCloud*. Nothing runs without the container: stop it, and nothing is changed any more.
 
 ## Installation from a clone
 
@@ -87,6 +115,7 @@ docker compose pull && docker compose up -d
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `8090` | Port in your home network |
+| `HTTPS_PORT` | `8490` | Port for HTTPS |
 | `PUBLIC_URL` | – | Address your phone uses (written into the HTTP Shortcuts file) |
 | `ALLOWED_HOSTS` | – | Own domain names, separated by commas, e.g. `teddy.example.com` or `*.example.com` ([why](#security)) |
 | `TC_WEB_URL` | `https://<this address>:8443` | TeddyCloud's web interface, for the link in the settings |
@@ -96,29 +125,30 @@ docker compose pull && docker compose up -d
 | `TEDDYCLOUD_CONTAINER` | `teddycloud` | Container name, used to read its log for “last placed” |
 | `TC_LOG_URL` | (log service) | Set to empty to disable log reading (then also remove the `teddy-manager-logs` service) |
 | `IMAGE` | – | Use a published image instead of building locally |
+| `UPDATES` | `1` | `0` switches off updates from the app |
+| `TLS_CERT` / `TLS_KEY` | – | Your own certificate instead of the generated one (paths inside the container) |
 | `TM_FOLDER` / `IMG_FOLDER` | `_teddy-manager` / `teddy-manager` | Own folders inside TeddyCloud's `library/` and `custom_img/` |
 | `UPDATE_REPO` | `AnselmJo/teddy-manager` | Shows a notice in the settings when a newer release exists (empty = off) |
 | `TC_USER` / `TC_PASS` | – | Only if TeddyCloud's web login is switched on (can also be entered in the app) |
 
-**About the Docker socket:** “last placed” needs TeddyCloud's log. The compose file adds `teddy-manager-logs`, a very small
-service ([source](app/logproxy.py)) that gives out the log lines of the TeddyCloud container and nothing else, on an internal
-network that only the manager can reach. If you don't want that, remove the service and set `TC_LOG_URL=`.
+**About the Docker socket:** only `teddy-manager-logs` has access to Docker ([source](app/helper.py)). It can do two things and takes
+no parameters for them: give out the log lines of the TeddyCloud container (“last placed”), and load the newest version of its own
+image and restart Teddy Manager with it. Only the manager can reach it, not your network. Without it (`install.sh -l`, or remove the
+service and set `TC_LOG_URL=`) everything else works the same.
 
 TeddyCloud may run without root (`PUID`/`PGID`): the manager gives its folders in the library to the same user.
 
-The manager only writes to `library/_teddy-manager/`, `custom_img/teddy-manager/` and, if shared, `plugins/teddy-manager/`; it changes TeddyCloud content
-records and `tonies.custom.json` only for the tags you set up as custom tonies. Don't let another tool (e.g. a sync
-script) manage the same tags at the same time – they would overwrite each other.
+Don't let another tool (e.g. a sync script) manage the same tags at the same time, they would overwrite each other.
 
-**Migrating existing tags** (optional): tags whose UID starts with a given prefix and already point to a single TAF
-can be adopted without re-encoding:
+## HTTPS
 
-```bash
-docker exec teddy-manager python -m app.importer --prefix E0040350ABCD --dry-run
-```
+Browsers only allow some things over a secure connection: installing the app on a phone, listening without a network, reading figures
+with NFC. Teddy Manager brings its own certificate for this. *Settings → Secure connection* leads through it in two steps, for iPhone,
+Android and computers. The certificate authority is created on your server, is only valid for addresses in a home network, and its key
+never leaves the server.
 
-**HTTPS** (needed to install the PWA on Android) works through any reverse proxy, e.g. Caddy with `tls internal`. If you use
-your own domain name, add it to `ALLOWED_HOSTS`.
+If you have a reverse proxy or a domain of your own, use that instead (and add the name to `ALLOWED_HOSTS`), or give Teddy Manager your
+certificate with `TLS_CERT` and `TLS_KEY`. HTTP on port 8090 keeps working.
 
 ## Security
 
@@ -129,7 +159,14 @@ Teddy Manager is made for the home network. Don't open it to the internet; use a
   plain names and local endings (`.local`, `.lan`, `.home.arpa`, `.fritz.box`, `.ts.net` …) always work, everything else has to be
   listed in `ALLOWED_HOSTS`. The same goes for pages on other machines that embed it, e.g. a Home Assistant dashboard.
 - The container runs without extra privileges and only writes to its own folders. Uploads are read as audio and nothing else.
-- The downloaded backup contains no passwords or keys. The daily copies in the data folder do.
+- Passwords and keys (TeddyCloud, AI, YouTube, ntfy) are encrypted in the database, the key is in a file of its own in the data folder.
+  Downloaded backups never contain them, and can be encrypted with a password.
+- Images are built by GitHub, with a list of their contents and proof of origin:
+  `gh attestation verify oci://ghcr.io/anselmjo/teddy-manager:latest --owner AnselmJo`
+
+**Privacy:** no account, no telemetry. Teddy Manager only contacts others for things you use: GitHub (is there a new version, can be
+switched off with `UPDATE_REPO=`), the podcast search, feeds, radio stations and pictures you enter, and the optional import, AI and
+notifications.
 
 Found something? See [SECURITY.md](SECURITY.md).
 
@@ -140,14 +177,11 @@ Phone ──HTTP──▶ teddy-manager (FastAPI + SQLite) ──HTTP──▶ T
                     └── writes TAFs to library/_teddy-manager/build/
 ```
 
-1. Units (whole file, chapter or clip) are cut / loudness-normalised with ffmpeg into a cache.
-2. `POST /api/fileEncode` – TeddyCloud's own encoder builds the TAF (one chapter per unit, new audio ID) into a
-   temporary file, which is verified via `/api/fileIndexV2` and then atomically renamed.
-3. `POST /content/json/set/<ruid>` sets the source, `POST /api/toniesCustomJsonUpsert` the title, picture and track
-   list, `GET /api/toniesJsonReload` reloads.
+1. Songs are cut and evened out with ffmpeg into a cache.
+2. TeddyCloud's encoder (`/api/fileEncode`) or our own builds the TAF next to the old one. It is checked and then takes its place.
+3. The figure gets the new source, title, picture and track list. What it had before is recorded.
 
-TeddyCloud endpoints used: `getTagIndex`, `getTagInfo`, `content/json/set`, `fileEncode`, `fileIndexV2`,
-`toniesCustomJsonUpsert/Delete`, `toniesJsonReload`, `settings/get|set` (per-box overlay), `getBoxes`.
+Which parts of TeddyCloud's API are used, and what happens when a new version changes them: [docs/teddycloud-api.md](docs/teddycloud-api.md).
 
 Known limits: the box only fetches new content when the audio ID changes (every build creates a new one); box
 settings are applied when the box next wakes up; max. 99 chapters per tonie. No battery level (TeddyCloud doesn't expose it without RTNL).
@@ -168,6 +202,12 @@ The version lives in [`VERSION`](VERSION) and follows [Semantic Versioning](http
 [CHANGELOG.md](CHANGELOG.md); a tag `vX.Y.Z` builds the release image.
 
 ## Updating, backup
+
+The easiest way is *Settings → Updates* in the app: it loads the new version, starts it, and goes back to the old one if it doesn't
+answer. *Settings → Storage* saves everything into one file (with or without songs, encrypted if you like) and restores it, on this or
+another machine.
+
+With a clone of this repository you can also use the scripts:
 
 ```bash
 ./update.sh                     # Teddy Manager: backup DB, get the new version, start, health check, roll back on failure
@@ -195,18 +235,12 @@ TeddyCloud's folder is expected at `../teddycloud` (set `TEDDYCLOUD_DIR` in `.en
 > ([teddycloud#589](https://github.com/toniebox-reverse-engineering/teddycloud/issues/589)) and the `latest_alpine`
 > image crashes when encoding. The update script notices both and keeps 0.7.0 running; it tries again next month.
 
-The settings page shows when a newer release is available. Releases are built by
-`.github/workflows/release.yml` when you push a tag like `v0.1.1`.
-
-Daily database backups are stored in `data/backups/`; the settings page also offers a download.
+Daily database backups are stored in `data/backups/`. A damaged database is replaced by the last good one on its own.
 
 ## Development
 
-Plain Python (FastAPI) and vanilla JavaScript – no frontend build step. Tests (Python 3.12):
-`pip install -r requirements.txt -r requirements-dev.txt && pytest`. `tests/e2e/run.py` checks the whole way from upload to
-playback against a real TeddyCloud; CI runs it every week against the TeddyCloud release and its `develop` branch.
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
+Plain Python (FastAPI) and vanilla JavaScript, no frontend build step. How to run and test it: [CONTRIBUTING.md](CONTRIBUTING.md).
+Questions and problems: [SUPPORT.md](SUPPORT.md).
 
 ## Roadmap
 

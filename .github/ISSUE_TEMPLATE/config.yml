@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/AnselmJo/teddy-manager/security/advisories/new
+    about: Please report it privately, not as an issue.
+  - name: Question about TeddyCloud, boxes or certificates
+    url: https://github.com/toniebox-reverse-engineering/teddycloud#readme
+    about: The TeddyCloud community helps with everything that is not about Teddy Manager itself.

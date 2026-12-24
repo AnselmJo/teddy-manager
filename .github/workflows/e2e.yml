@@ -3,6 +3,7 @@ name: TeddyCloud
 # Weekly as well, to notice early when something changes in TeddyCloud's develop branch.
 on:
   push:
+    branches: [main]
   pull_request:
   schedule:
     - cron: "17 5 * * 1"
@@ -26,7 +27,8 @@ jobs:
     env:
       TEDDY_MANAGER_IMAGE: teddy-manager:ci
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - run: docker build -t teddy-manager:ci .
       - name: TeddyCloud's own compose file plus the add-on
         run: |
@@ -39,7 +41,7 @@ jobs:
           fi
           docker compose config --quiet
       # the first start of TeddyCloud creates RSA keys, which can take many minutes
-      - uses: actions/cache@v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: certs
         with:
           path: certs-cache
@@ -51,7 +53,7 @@ jobs:
         run: |
           cd ../tc && docker compose up -d
           [ -z "${{ matrix.installer }}" ] || sh "$GITHUB_WORKSPACE/install.sh" -y
-          for i in $(seq 1 240); do
+          for _ in $(seq 1 240); do
             docker exec teddy-manager python -c "import json,urllib.request as u,sys; sys.exit(not json.load(u.urlopen('http://127.0.0.1:8000/api/health?tc=1'))['tc_ok'])" 2>/dev/null && exit 0
             sleep 5
           done
@@ -64,3 +66,30 @@ jobs:
       - name: Logs
         if: failure()
         run: docker logs --tail 80 teddy-manager; cd ../tc && docker compose logs --tail 150
+      - name: Uninstall
+        run: |
+          sh "$GITHUB_WORKSPACE/uninstall.sh" -y -a
+          test -z "$(docker ps -aq --filter name=teddy-manager)"
+
+  update:
+    name: update from the app, way back, uninstaller
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: docker build -t teddy-manager:ci .
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: certs
+        with:
+          path: certs-cache
+          key: teddycloud-certs-1
+      - name: TeddyCloud
+        run: |
+          mkdir ../tc && cd ../tc
+          curl -fsSLO https://raw.githubusercontent.com/toniebox-reverse-engineering/teddycloud/develop/docker/docker-compose.yaml
+          docker volume create tc_certs
+          [ -z "${{ steps.certs.outputs.cache-matched-key }}" ] || docker run --rm -v tc_certs:/c -v "$GITHUB_WORKSPACE/certs-cache:/in:ro" teddy-manager:ci tar xf /in/certs.tar -C /c
+          docker compose up -d
+          for _ in $(seq 1 240); do docker exec teddycloud curl -fsS http://127.0.0.1/api/getBoxes >/dev/null 2>&1 && exit 0; sleep 5; done; exit 1
+      - run: sh tests/e2e/update.sh teddy-manager:ci teddycloud "$RUNNER_TEMP/install"

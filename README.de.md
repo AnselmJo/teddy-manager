@@ -18,7 +18,10 @@ Das Skript fragt Docker, welche Ordner, Volumes und welches Netz deine TeddyClou
 `teddy-manager/docker-compose.yml` und startet. TeddyCloud bekommt nur einen Menüeintrag „Teddy Manager“ (ein kleines Plugin). Danach `http://<server>:8090/` am Handy öffnen:
 Die Startseite prüft die Verbindung und führt zum ersten Tonie.
 
-Später aktualisieren, im Ordner `teddy-manager`: `docker compose pull && docker compose up -d`.
+**Aktualisieren:** in der App unter *Einstellungen → Updates*, oder im Ordner `teddy-manager` mit `docker compose pull && docker compose up -d`.
+
+**Entfernen:** [`uninstall.sh`](uninstall.sh) gibt jeder Figur zurück, was sie vorher hatte, entfernt alles Installierte und fragt, bevor
+Lieder gelöscht werden. `sh uninstall.sh -n` zeigt nur, was passieren würde.
 
 <details><summary>Von Hand, ohne Skript</summary>
 
@@ -38,6 +41,20 @@ oder das Repository klonen ([README.md](README.md#installation-from-a-clone), en
 **Eigene Domain:** Unter IP-Adresse, einfachem Namen und lokalen Endungen (`.local`, `.lan`, `.fritz.box`, `.ts.net` …) geht der
 Teddy Manager sofort. Einen anderen Namen, z. B. `teddy.example.com`, in der Compose-Datei bei `ALLOWED_HOSTS` eintragen. So kann
 keine fremde Webseite über deinen Browser auf das Heimnetz zugreifen.
+
+## Was wo installiert wird
+
+| | Was | Verschwindet mit |
+|---|---|---|
+| Docker | Container `teddy-manager` und `teddy-manager-logs`, ein Netz, ein Volume `teddy-manager_data` (oder der Ordner `data/`) | `uninstall.sh` |
+| TeddyClouds Bibliothek | Ordner `_teddy-manager/` mit deinen Liedern und den gebauten Tonies | `uninstall.sh`, fragt vorher |
+| TeddyClouds `custom_img` | Ordner `teddy-manager/` mit Bildern | `uninstall.sh`, fragt vorher |
+| TeddyClouds Plugins | Ordner `teddy-manager/`, der Menüeintrag | `uninstall.sh` |
+| TeddyClouds Daten, über deren API | Quelle, Titel und Bild der Figuren, die **du** einrichtest, Einträge `tm-…` in `tonies.custom.json`, Lautstärke und Licht je Box, wenn du sie änderst | `uninstall.sh` stellt den Stand davor her |
+| Das Gerät selbst | nichts. Nur mit `scripts/autoupdate.sh on`: zwei Zeilen in deiner Crontab | `scripts/autoupdate.sh off` oder `uninstall.sh` |
+
+Original-Tonies, Zertifikate und TeddyClouds eigene Einstellungen werden nie geändert. Jede Änderung an einer Figur steht unter
+*Einstellungen → Zustand → Änderungen in TeddyCloud*. Ohne den Container läuft nichts: Ist er gestoppt, ändert sich auch nichts mehr.
 
 ## Begriffe
 
@@ -188,10 +205,14 @@ Vorinstalliert (Kleinkinder 1–3 Jahre, getestet 2026-10-29):
 | laut.fm Kinderlieder | Kinderlieder |
 | Naturmacher Radio | ruhige Familien-/Folkmusik |
 
-**Einstellungen** (Zahnrad oben rechts) – eine Liste, jede Zeile führt auf eine eigene Seite: Sprache (DE/EN direkt
-in der Zeile) · **Tonieboxen** (jede Box aufklappbar) · **Import per Link** (An/Aus, darunter aufklappbare
-Abschnitte) · **TeddyCloud** (Status/Version, Alles abgleichen, TeddyCloud öffnen) · **PIN** · **Speicher**
-(Belegung, Backup laden) · Hilfe.
+**Einstellungen** (Zahnrad oben rechts) – eine Liste, jede Zeile führt auf eine eigene Seite. Neben Sprache, Kategorien, Import,
+TeddyCloud und Tonieboxen:
+
+- **Zustand:** was gerade klemmt, Benachrichtigungen aufs Handy ([ntfy](https://ntfy.sh)) oder an einen Webhook (z. B. Home Assistant),
+  Fehlerbericht ohne private Daten, Änderungen in TeddyCloud, Messwerte für Prometheus.
+- **Updates:** neue Version mit einem Tipp installieren. Startet sie nicht, läuft automatisch wieder die alte.
+- **Speicher:** alles in einer Datei sichern (mit oder ohne Lieder, auf Wunsch verschlüsselt) und wiederherstellen.
+- **PIN** und **Sichere Verbindung** (HTTPS, siehe unten).
 
 **Tonieboxen** (pro Box): Name, maximale Lautstärke Lautsprecher und Kopfhörer (25/50/75/100 %), Klopfen an/aus,
 Klopfrichtung („Links klopfen: zurück/vor“), Licht (an/gedimmt/aus). Gesetzt über TeddyClouds Einstellungs-API
@@ -300,12 +321,16 @@ Bauen (eine Queue, genau ein Worker, Änderungen werden entprellt):
 
 1. Jede Einheit (ganze Datei, Kapitel oder Ausschnitt) wird bei Bedarf geschnitten und/oder lautheitsangeglichen
    → `library/_teddy-manager/cache/units/*.flac` (wiederverwendet, nach 30 Tagen ohne Zugriff gelöscht).
-2. `POST /api/fileEncode` – TeddyClouds eigener Encoder baut eine TAF mit einem Kapitel pro Einheit und einer
-   neuen Audio-ID in eine **temporäre Datei**.
+2. TeddyClouds Encoder (`POST /api/fileEncode`) baut eine TAF mit einem Kapitel pro Einheit und einer neuen Audio-ID in eine
+   **temporäre Datei**. Klappt das nicht, macht es der eigene Encoder (`app/taf.py`).
 3. Prüfen über `/api/fileIndexV2` (Header gültig, Kapitelzahl stimmt), dann **atomar umbenennen**.
    Bis dahin bleibt die alte TAF aktiv.
 4. `POST /content/json/set/<ruid>` (source, tonie_model `tm-<UID>`), `POST /api/toniesCustomJsonUpsert`
    (Titel, Bild, Kapitelnamen), `GET /api/toniesJsonReload`. Alte TAF löschen.
+
+Vor jeder Änderung wird der bisherige Zustand der Figur notiert, danach geprüft, ob TeddyCloud sie übernommen hat. Antwortet eine neue
+TeddyCloud anders als erwartet, ändert der Teddy Manager dort nichts. Welche Teile der API er nutzt und was bei Änderungen passiert:
+[docs/teddycloud-api.md](docs/teddycloud-api.md) (englisch).
 
 Radio: `source` = Stream-URL; TeddyCloud setzt `live`/`nocloud` und kodiert live mit ffmpeg.
 
@@ -348,28 +373,19 @@ Gelöschte Titel, Bilder, Sender und Tonies landen zunächst im Papierkorb (↶ 
 
 ## Backup und Wiederherstellen
 
-Automatisch: täglich `data/backups/db-YYYYMMDD.sqlite`. Manuell: ⚙ → ⬇ Backup laden.
+Die Datenbank wird täglich nach `data/backups/` gesichert (14 Tage). Ist sie einmal beschädigt, holt sich der Teddy Manager von selbst
+die letzte gute Sicherung.
 
-Komplettsicherung (DB + eigene Medien + Bilder):
-
-```bash
-tar czf teddy-manager-$(date +%F).tgz data ../teddycloud/data/library/_teddy-manager/media ../teddycloud/data/custom_img/teddy-manager
-```
-
-Wiederherstellen:
-
-```bash
-docker compose stop
-cp data/backups/db-YYYYMMDD.sqlite data/db.sqlite
-docker compose start
-```
-
-Danach ⚙ → ↻ Alles abgleichen: fehlende TAFs werden neu gebaut, Quellen und Anzeige in TeddyCloud
-wiederhergestellt.
+Für den Umzug oder zur Sicherheit: *Einstellungen → Speicher → Sicherung laden*. Die Datei enthält Tonies, Playlists, Kategorien und
+Einstellungen, auf Wunsch auch Lieder und Bilder, und lässt sich mit einem Passwort verschlüsseln. PIN und Zugangsdaten sind nie
+enthalten. Auf derselben Seite lässt sie sich wiederherstellen; der Stand davor wird vorher automatisch gesichert. Danach baut der Teddy
+Manager fehlende TAFs neu und gleicht TeddyCloud ab.
 
 ---
 
 ## Update
+
+Am einfachsten in der App: *Einstellungen → Updates*. Wer das Repository geklont hat, kann auch die Skripte nehmen:
 
 ```bash
 ./update.sh                     # Teddy Manager
@@ -429,32 +445,38 @@ dieselbe TAF, speichert der Teddy Manager seinen Eintrag ohne audio_id/hash (Ver
 
 | Problem | Lösung |
 |---|---|
+| Irgendetwas klemmt | *Einstellungen → Zustand* sagt, was; von dort auch der Fehlerbericht für ein Issue |
 | App nicht erreichbar | `docker ps` – läuft `teddy-manager`? `docker logs teddy-manager` |
 | ⚠️ „TeddyCloud nicht erreichbar“ | TeddyCloud-Container prüfen; die App versucht es jede Minute erneut |
 | Box spielt alten Inhalt | Tonie neu auflegen, sonst Box aus/an |
 | Neue Figur wird nicht erkannt | Box muss mit TeddyCloud verbunden sein; Figur 5 s liegen lassen. Sonst erscheint sie danach unter „👀 Schon gesehen“ |
 | „🧸 Aus Tonies“ ist leer | Eigenen Original-Tonie einmal auf die Box legen und komplett laden lassen |
 | Tonie-Bilder/Cover laden nicht | Dafür ist Internet nötig (Bilder liegen im Tonies-CDN); gewählte Bilder sind danach lokal |
-| HTTPS-Warnung am Handy | Root-Zertifikat des Reverse-Proxys auf dem Handy installieren |
+| HTTPS-Warnung am Handy | *Einstellungen → Sichere Verbindung* über `http://…:8090` öffnen und das Zertifikat installieren |
+| „Neue TeddyCloud-Version“ | Diese Version antwortet anders als bekannt; nach einem Update des Teddy Managers sehen. Alles auf den Figuren spielt weiter |
 | Upload „Datei nicht lesbar“ | Format prüfen; Details in `data/teddy-manager.log` |
 
 Logs: `docker logs -f teddy-manager` oder `data/teddy-manager.log`.
 
-Übersetzungen: `static/i18n.js` (Deutsch, Englisch), auch für Meldungen des Servers.
+Übersetzungen: `static/i18n.js` (Deutsch, Englisch, Meldungen des Servers), `static/lang/` (Französisch, Spanisch, Niederländisch).
 
 ---
 
 ## HTTPS (optional)
 
-Für „Als App installieren“ verlangt Android HTTPS. Beispiel für einen Caddy-Reverse-Proxy im selben Docker-Netz:
+Manches erlauben Browser nur über eine sichere Verbindung: die App auf dem Handy installieren, unterwegs ohne Netz hören, Figuren per NFC
+einlesen. Dafür bringt der Teddy Manager ein eigenes Zertifikat mit. *Einstellungen → Sichere Verbindung* führt in zwei Schritten durch,
+für iPhone, Android und Computer. Die Zertifizierungsstelle entsteht auf deinem Server, gilt nur für Adressen im Heimnetz, und ihr
+Schlüssel verlässt den Server nie. HTTP auf Port 8090 geht weiterhin.
+
+Mit eigenem Reverse-Proxy oder eigener Domain geht es auch ohne dieses Zertifikat (Name in `ALLOWED_HOSTS` eintragen), oder mit
+`TLS_CERT` und `TLS_KEY` für ein eigenes. Beispiel für Caddy im selben Docker-Netz:
 
 ```
-https://<server-ip>:8445 {
-	tls internal
+https://teddy.example.com {
 	reverse_proxy teddy-manager:8000
 }
 ```
 
-Das Handy muss dem Root-Zertifikat von Caddy vertrauen. Das Teilen-Ziel der PWA funktioniert mit einer LAN-IP trotzdem
-meist nicht (siehe „Warum nicht das PWA-Teilen-Ziel?“) – dafür gibt es den Weg über HTTP Shortcuts.
-
+Das Teilen-Ziel der PWA funktioniert mit einer LAN-IP trotzdem meist nicht (siehe „Warum nicht das PWA-Teilen-Ziel?“) – dafür gibt es
+den Weg über HTTP Shortcuts.

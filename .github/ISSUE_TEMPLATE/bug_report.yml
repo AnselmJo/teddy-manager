@@ -1,0 +1,22 @@
+name: Something doesn't work
+description: Report a bug. German is fine too. / Gern auch auf Deutsch.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: What did you tap, what did you see? A screenshot helps.
+    validations: { required: true }
+  - type: textarea
+    id: report
+    attributes:
+      label: Error report
+      description: "In the app: Settings → Status → Error report → Copy. Names, IDs and addresses are already removed."
+      render: text
+    validations: { required: false }
+  - type: input
+    id: device
+    attributes:
+      label: Phone or computer, and browser
+      placeholder: iPhone 15, Safari

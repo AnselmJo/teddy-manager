@@ -1,0 +1,10 @@
+name: Idea
+description: What would make Teddy Manager better? German is fine too. / Gern auch auf Deutsch.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to do, and why?
+      description: Describe the situation rather than the button. The roadmap is in ROADMAP.md.
+    validations: { required: true }

@@ -2,7 +2,7 @@
 
 All notable changes to Teddy Manager. Versions follow [Semantic Versioning](https://semver.org).
 
-## 0.2.0
+## 1.0.0
 
 **Please update.** This release closes several security holes. In 0.1.x, a website opened by anybody in your home network could
 have triggered actions in Teddy Manager, up to installing software in its container.
@@ -12,6 +12,7 @@ have triggered actions in Teddy Manager, up to installing software in its contai
 - Requests from other websites and unknown host names are refused. If you use your own domain name, add it to `ALLOWED_HOSTS`.
 - The importer's update only installs its fixed list of packages. Before, a request could name any package.
 - With a PIN set, sharing files to the app needs the PIN too.
+- TeddyCloud's password and the keys for AI, YouTube and notifications are encrypted in the database.
 - The downloaded backup no longer contains the PIN, TeddyCloud's password, the AI key or the import token.
 - Addresses of podcasts, stations and pictures can't point to the container itself or to its log service. Playlists disguised as
   audio files can't pull in other files. Size limits for uploads, episodes and pictures.
@@ -22,6 +23,20 @@ have triggered actions in Teddy Manager, up to installing software in its contai
 
 **New**
 
+- **Update from the app**, with an automatic way back if the new version doesn't start.
+- **Works with new versions of TeddyCloud, or stops in time.** Teddy Manager checks after every update of TeddyCloud whether it still
+  answers as expected and changes nothing if it doesn't. It has its own TAF encoder and uses it when TeddyCloud can't build a file.
+- **Undo for everything.** What a figure had before is recorded and comes back when you delete the tonie. `uninstall.sh` removes Teddy
+  Manager and restores all figures.
+- **HTTPS** with a certificate of its own, set up in two steps. That makes the app installable on a phone, usable without a network,
+  and lets an Android phone read figures (experimental).
+- **Status page** with notifications on your phone (ntfy) or through a webhook, an error report without private data, and metrics for
+  Prometheus.
+- **Backup as one file**, with songs and encrypted if you like, and **restore in the app**. A damaged database repairs itself from the
+  last good backup.
+- **Take over figures** that already have content in TeddyCloud.
+- French, Spanish and Dutch (translated by machine, corrections welcome).
+- “Last placed” comes directly from TeddyCloud where that is safe, without reading its log.
 - `install.sh` finds your TeddyCloud, its folders and its network by itself and sets Teddy Manager up next to it. It works with
   volumes, folders and containers started without compose.
 - The start page checks the connection, the shared folders and the encoder, says what is wrong and how to fix it, and leads to the
@@ -30,6 +45,12 @@ have triggered actions in Teddy Manager, up to installing software in its contai
 - Installation by hand with a single file next to TeddyCloud's own compose file (`docker-compose.addon.yml`).
 - The app starts in the language of the browser (German or English, English for all others). Messages from the server, such as
   errors while building, are now shown in English too.
+
+**Faster**
+
+- Large libraries open at once: with 2000 tracks the list takes 0.1 s instead of 2.4 s, or nothing when unchanged, and needs a fifteenth
+  of the data. Several devices at the same time no longer slow each other down.
+- Changing one song in a long tonie only prepares that song again.
 
 **Fixed**
 

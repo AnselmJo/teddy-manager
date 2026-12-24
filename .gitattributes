@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.webp binary
+*.png binary
+*.taf binary
+static/vendor/** linguist-vendored
+requirements.txt linguist-generated
