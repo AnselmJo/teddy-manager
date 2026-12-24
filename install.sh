@@ -5,7 +5,7 @@
 #   sh install.sh
 #
 # It asks Docker which folders, volumes and network your TeddyCloud container uses, writes ./teddy-manager/docker-compose.yml
-# with exactly those and starts it. TeddyCloud itself is not changed. Running it again is safe: it asks before replacing.
+# with exactly those and starts it. TeddyCloud's container and settings are not changed. Running it again is safe: it asks before replacing.
 #
 # Options (all optional):  sh install.sh [-y] [-c teddycloud-container] [-p port] [-d folder]
 #   -y  don't ask        -n  only write the file, don't start
@@ -49,7 +49,7 @@ mount() {
       $1 == want || index(want, $1 "/") == 1 { if (length($1) > best) { best = length($1); type = $2; name = $3; src = $4; rest = substr(want, length($1) + 1) } }
       END { if (!best) exit; if (type == "volume" && rest == "") print "volume " name; else print "bind " src rest }'
 }
-LIB=$(mount /teddycloud/data/library); IMG=$(mount /teddycloud/data/www/custom_img); CFG=$(mount /teddycloud/config)
+LIB=$(mount /teddycloud/data/library); IMG=$(mount /teddycloud/data/www/custom_img); CFG=$(mount /teddycloud/config); PLUG=$(mount /teddycloud/data/www/plugins)
 [ -n "$LIB" ] || die "TeddyCloud's folder /teddycloud/data/library is not a volume, so it can't be shared. Compare with TeddyCloud's docker-compose.yaml." \
   "Der Ordner /teddycloud/data/library von TeddyCloud ist kein Volume und lässt sich nicht teilen. Vergleiche mit TeddyClouds docker-compose.yaml."
 # TeddyCloud's image creates nameless volumes for folders nobody mapped. They are gone once the container is set up again.
@@ -60,6 +60,7 @@ if nameless "$LIB"; then
 fi
 nameless "$IMG" && IMG=
 nameless "$CFG" && CFG=
+nameless "$PLUG" && PLUG=
 [ -n "$IMG" ] || say "Note: /teddycloud/data/www/custom_img has no volume of its own. Everything works, but your pictures won't show up in TeddyCloud." \
   "Hinweis: /teddycloud/data/www/custom_img hat kein eigenes Volume. Alles geht, nur erscheinen deine Bilder nicht in TeddyCloud."
 
@@ -96,6 +97,7 @@ services:
     environment:
       TC_URL: $URL
       TC_WEB_URL: "${WEB:+${HOSTIP:+https://$HOSTIP:$WEB}}"
+      PUBLIC_PORT: $PORT
       TZ: ${TZ:-$(cat /etc/timezone 2>/dev/null || echo Europe/Berlin)}
       ALLOWED_HOSTS: ""      # only for your own domain name, e.g. teddy.example.com
     volumes:
@@ -103,6 +105,7 @@ services:
 $(vol "$LIB" /library)
 $(vol "$IMG" /custom_img)
 $(vol "$CFG" /tc-config ro)
+$(vol "$PLUG" /plugins)
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
@@ -113,6 +116,7 @@ volumes:
 $(ext "$LIB" library)
 $(ext "$IMG" custom_img)
 $(ext "$CFG" tc-config)
+$(ext "$PLUG" plugins)
 $([ -n "$NET" ] && printf 'networks:\n  teddycloud:\n    external: true\n    name: "%s"\n' "$NET")
 YAML
 )
@@ -120,8 +124,9 @@ FILE=$(echo "$FILE" | grep .)
 
 say "TeddyCloud: $TC" "TeddyCloud: $TC"
 echo "  library     ${LIB#* }"; echo "  custom_img  ${IMG:+${IMG#* }}"; echo "  config      ${CFG:+${CFG#* }}"; echo "  network     ${NET:-$MODE}"
-say "Teddy Manager will be set up in $DIR/ on port $PORT. TeddyCloud is not changed." \
-  "Der Teddy Manager kommt nach $DIR/ und läuft auf Port $PORT. TeddyCloud wird nicht verändert."
+say "Teddy Manager will be set up in $DIR/ on port $PORT. TeddyCloud's container and settings are not changed." \
+  "Der Teddy Manager kommt nach $DIR/ und läuft auf Port $PORT. Container und Einstellungen von TeddyCloud bleiben unverändert."
+[ -z "$PLUG" ] || say "TeddyCloud's menu gets an entry “Teddy Manager”." "Im Menü der TeddyCloud erscheint ein Eintrag „Teddy Manager“."
 if [ -z "$YES" ]; then
   if [ -f "$DIR/docker-compose.yml" ]; then say "$DIR/docker-compose.yml exists and will be replaced (copy: docker-compose.yml.bak)." \
     "$DIR/docker-compose.yml gibt es schon, sie wird ersetzt (Kopie: docker-compose.yml.bak)."; fi

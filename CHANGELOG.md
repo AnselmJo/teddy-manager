@@ -26,6 +26,7 @@ have triggered actions in Teddy Manager, up to installing software in its contai
   volumes, folders and containers started without compose.
 - The start page checks the connection, the shared folders and the encoder, says what is wrong and how to fix it, and leads to the
   first tonie in three steps. The same check is under *Settings → TeddyCloud*.
+- TeddyCloud's menu gets an entry “Teddy Manager” when its plugin folder is shared (the installer does that).
 - Installation by hand with a single file next to TeddyCloud's own compose file (`docker-compose.addon.yml`).
 - The app starts in the language of the browser (German or English, English for all others). Messages from the server, such as
   errors while building, are now shown in English too.

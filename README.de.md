@@ -15,7 +15,7 @@ sh install.sh
 ```
 
 Das Skript fragt Docker, welche Ordner, Volumes und welches Netz deine TeddyCloud benutzt, zeigt sie an, schreibt nach deinem OK
-`teddy-manager/docker-compose.yml` und startet. An TeddyCloud wird nichts geändert. Danach `http://<server>:8090/` am Handy öffnen:
+`teddy-manager/docker-compose.yml` und startet. TeddyCloud bekommt nur einen Menüeintrag „Teddy Manager“ (ein kleines Plugin). Danach `http://<server>:8090/` am Handy öffnen:
 Die Startseite prüft die Verbindung und führt zum ersten Tonie.
 
 Später aktualisieren, im Ordner `teddy-manager`: `docker compose pull && docker compose up -d`.

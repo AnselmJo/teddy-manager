@@ -21,7 +21,7 @@ sh install.sh
 ```
 
 The script asks Docker which folders, volumes and network your TeddyCloud uses, shows them, and after your OK writes
-`teddy-manager/docker-compose.yml` and starts it. TeddyCloud itself is not changed. Then open `http://<server>:8090/` on your
+`teddy-manager/docker-compose.yml` and starts it. TeddyCloud only gets a menu entry “Teddy Manager” (a small plugin). Then open `http://<server>:8090/` on your
 phone: the start page checks the connection and leads you to your first tonie.
 
 To update later, in the `teddy-manager` folder: `docker compose pull && docker compose up -d`.
@@ -106,7 +106,7 @@ network that only the manager can reach. If you don't want that, remove the serv
 
 TeddyCloud may run without root (`PUID`/`PGID`): the manager gives its folders in the library to the same user.
 
-The manager only writes to `library/_teddy-manager/` and `custom_img/teddy-manager/`; it changes TeddyCloud content
+The manager only writes to `library/_teddy-manager/`, `custom_img/teddy-manager/` and, if shared, `plugins/teddy-manager/`; it changes TeddyCloud content
 records and `tonies.custom.json` only for the tags you set up as custom tonies. Don't let another tool (e.g. a sync
 script) manage the same tags at the same time – they would overwrite each other.
 

@@ -22,7 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import boxlog, boxplan, builder, categories, config, db, duplicates, media, podcasts, security, setup, tc, toniesjson, youtube
+from . import boxlog, boxplan, builder, categories, config, db, duplicates, media, plugin, podcasts, security, setup, tc, toniesjson, youtube
 from .builder import worker
 
 VERSION = open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "VERSION")).read().strip()
@@ -1578,7 +1578,7 @@ def import_rollback():
 @app.get("/api/import/shortcut.json")
 def import_shortcut(request: Request):
     """Fertige Konfiguration für die Android-App „HTTP Shortcuts“ (Import aus Datei oder URL)."""
-    base = config.PUBLIC_URL or (f"http://{request.headers['host']}" if request.url.scheme == "http" else f"http://{request.url.hostname}:8090")
+    base = config.PUBLIC_URL or (f"http://{request.headers['host']}" if request.url.scheme == "http" else f"http://{request.url.hostname}:{config.PUBLIC_PORT}")
     return JSONResponse(youtube.shortcut_config(base),
                         headers={"Content-Disposition": 'attachment; filename="zum-tonie.json"'})
 
@@ -1998,6 +1998,7 @@ def startup():
     if os.path.isdir(old_norm):
         shutil.rmtree(old_norm, ignore_errors=True)
     db.init()
+    plugin.install(VERSION)
     worker.start()
     tc.on_change(_retry_failed)
     tc.start_monitor()

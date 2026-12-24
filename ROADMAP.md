@@ -31,8 +31,7 @@ What comes next, most important first. No dates, this is a hobby project. Vote w
 
 Teddy Manager should not become a second TeddyCloud. The aim is that it needs less and less of its own:
 
-1. **Link** – TeddyCloud's web interface can show plugins. A small plugin could open Teddy Manager from the menu, and tags managed
-   here could link back.
+1. **Link** – done in 0.2.0: a small plugin adds Teddy Manager to TeddyCloud's menu. Next: tags managed here link back.
 2. **Shared basics** – things that are useful for everybody go into TeddyCloud itself, as pull requests. Several already did.
 3. **Shared data** – playlists and names in TeddyCloud's own storage (`/api/jsonStore`), so both show the same.
 4. **Built in** – if the TeddyCloud team wants it, the phone view could become part of TeddyCloud's web interface. What would still be
