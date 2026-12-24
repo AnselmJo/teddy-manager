@@ -15,7 +15,7 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: ${{ matrix.tag != 'latest' }}
+    continue-on-error: ${{ matrix.tag == 'develop' }}
     strategy:
       fail-fast: false
       matrix:
@@ -24,6 +24,10 @@ jobs:
           - { name: develop, tag: develop, puid: "" }
           - { name: develop without root, tag: develop, puid: "1000" }
           - { name: installer, tag: latest, puid: "", installer: true }
+          # deploy/docker-compose.yml: no shared folders, TeddyCloud has to be found
+          - { name: only the address, tag: latest, puid: "", address: true }
+          - { name: "only the address, 0.7.0", tag: 0.7.0, puid: "", address: true }
+          - { name: "only the address, develop", tag: develop, puid: "", address: true }
     env:
       TEDDY_MANAGER_IMAGE: teddy-manager:ci
     steps:
@@ -35,7 +39,7 @@ jobs:
           mkdir ../tc && cd ../tc
           curl -fsSLO https://raw.githubusercontent.com/toniebox-reverse-engineering/teddycloud/develop/docker/docker-compose.yaml
           sed -i 's#teddycloud:latest#teddycloud:${{ matrix.tag }}#' docker-compose.yaml
-          [ -n "${{ matrix.installer }}" ] || cp "$GITHUB_WORKSPACE/docker-compose.addon.yml" docker-compose.override.yml
+          [ -n "${{ matrix.installer }}${{ matrix.address }}" ] || cp "$GITHUB_WORKSPACE/docker-compose.addon.yml" docker-compose.override.yml
           if [ -n "${{ matrix.puid }}" ]; then
             sed -i 's/^    restart: unless-stopped/    environment: {PUID: ${{ matrix.puid }}, PGID: ${{ matrix.puid }}}\n    restart: unless-stopped/' docker-compose.yaml
           fi
@@ -53,6 +57,10 @@ jobs:
         run: |
           cd ../tc && docker compose up -d
           [ -z "${{ matrix.installer }}" ] || sh "$GITHUB_WORKSPACE/install.sh" -y
+          if [ -n "${{ matrix.address }}" ]; then
+            sed 's#ghcr.io/anselmjo/teddy-manager:latest#teddy-manager:ci#' "$GITHUB_WORKSPACE/deploy/docker-compose.yml" > ../address.yml
+            docker compose -f ../address.yml up -d
+          fi
           for _ in $(seq 1 240); do
             docker exec teddy-manager python -c "import json,urllib.request as u,sys; sys.exit(not json.load(u.urlopen('http://127.0.0.1:8000/api/health?tc=1'))['tc_ok'])" 2>/dev/null && exit 0
             sleep 5
@@ -66,7 +74,13 @@ jobs:
       - name: Logs
         if: failure()
         run: docker logs --tail 80 teddy-manager; cd ../tc && docker compose logs --tail 150
+      - name: Leaves nothing behind in TeddyCloud
+        if: matrix.address
+        run: |
+          docker exec teddy-manager python -m app.uninstall --files
+          docker exec teddycloud sh -c '! ls -d /teddycloud/data/library/_teddy-manager /teddycloud/data/www/custom_img/teddy-manager'
       - name: Uninstall
+        if: ${{ !matrix.address }}
         run: |
           sh "$GITHUB_WORKSPACE/uninstall.sh" -y -a
           test -z "$(docker ps -aq --filter name=teddy-manager)"

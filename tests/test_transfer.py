@@ -119,7 +119,12 @@ def test_shared_folder_needs_nothing(cloud, monkeypatch):
 
 
 def test_remove_everything(cloud):
-    put("a.taf", b"x")
-    transfer.deliver("library", "a.taf", new=True)
+    for name in ("a.taf", "b.taf"):
+        put(name, b"x")
+        transfer.deliver("library", name, new=True)
+        with open(os.path.join(cloud.library, "_teddy-manager", "build", name + ".json"), "w") as f:
+            f.write("{}")                               # legt TeddyCloud an, sobald die Datei gespielt wird
+    transfer.remove("library", "b.taf")
+    assert set(there(cloud)) == {"a.taf", "a.taf.json"}
     transfer.remove_all()
     assert os.listdir(cloud.library) == []

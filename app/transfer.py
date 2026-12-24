@@ -119,9 +119,13 @@ def remove(area, name):
     """Datei auch bei TeddyCloud löschen (bei geteiltem Ordner ist sie mit unserer schon weg). Klappt es nicht, räumt tidy() auf."""
     try:
         with _lock:
-            for n in () if shared(area) else {name, name + ".json"} & set(listing(area)):       # .json legt TeddyCloud daneben
-                tc.delete_file(f"{AREAS[area][1]()}/{n}", area)
-                _lists[area][1].pop(n, None)
+            if shared(area) or name not in listing(area):
+                return
+            tc.delete_file(f"{AREAS[area][1]()}/{name}", area)
+            # Neben einer TAF legt TeddyCloud „<datei>.json“ an und zeigt es erst, wenn die TAF weg ist
+            if name + ".json" in listing(area, fresh=area == "library"):
+                tc.delete_file(f"{AREAS[area][1]()}/{name}.json", area)
+            _lists.pop(area, None)
     except tc.TCError as e:
         log.warning("%s bei TeddyCloud nicht gelöscht: %s", name, e)
 
@@ -144,7 +148,8 @@ def tidy():
 def remove_all():
     """Bei der Deinstallation: alles, was wir hochgeladen haben."""
     for area, folders in (("library", (f"{config.TM_SUB}/build", config.TM_SUB)), ("custom_img", (config.IMG_FOLDER,))):
-        for name in [] if shared(area) else list(listing(area, fresh=True)):
-            tc.delete_file(f"{AREAS[area][1]()}/{name}", area)
+        for _ in () if shared(area) else (1, 2):        # beim zweiten Mal, was TeddyCloud vorher nicht gezeigt hat (remove)
+            for name in list(listing(area, fresh=True)):
+                tc.delete_file(f"{AREAS[area][1]()}/{name}", area)
         for folder in () if shared(area) else folders:
             tc.delete_dir(folder, area)

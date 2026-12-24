@@ -114,6 +114,8 @@ class FakeTeddyCloud:
                 self.asked_wrongly.append(path)         # die echte trennt hier die Verbindung, ohne zu antworten
                 return PlainTextResponse("", 500)
             for e in os.scandir(folder):
+                if e.name.endswith(".json") and os.path.exists(e.path[:-5]):        # zeigt auch die echte nicht
+                    continue
                 f = {"name": e.name, "date": int(e.stat().st_mtime), "size": e.stat().st_size, "isDir": e.is_dir()}
                 if e.name.endswith(".taf") and media.taf_ok(e.path):
                     f["tafHeader"] = {"valid": True, "trackSeconds": [s for s, _ in media.taf_info(e.path)["chapters"]]}

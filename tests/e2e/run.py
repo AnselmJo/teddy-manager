@@ -74,7 +74,9 @@ def main():
         tags = {x["ruid"]: x for x in c.get("/api/tags").json()["tags"]}
         check("tag known in TeddyCloud", tags.get(ruid, {}).get("kind") == "custom", tags.get(ruid))
         one = c.get(f"/api/tags/{ruid}/tracks", params={"n": "1"})
-        check("single chapter download", one.status_code == 200 and one.content[:4] in (b"OggS", b"PK\x03\x04"), f"{one.status_code} {one.text[:120]}")
+        # TeddyCloud 0.7.0 can't do this yet and Teddy Manager says so
+        check("single chapter download", one.status_code == 200 and one.content[:4] in (b"OggS", b"PK\x03\x04") or one.status_code == 409 and "0.7.1" in one.text,
+              f"{one.status_code} {one.text[:120]}")
 
         c.put(f"/api/tonies/{tid}/playlist", json={"media_ids": ids[::-1][:2]})
         c.patch(f"/api/tonies/{tid}", json={"loudnorm": True})
