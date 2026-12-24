@@ -1,9 +1,9 @@
 // Service Worker: macht die App installierbar, hält die Oberfläche offline verfügbar
 // und spielt aufs Handy geladene Tonies auch ohne Verbindung (mit Spulen).
-const CACHE = "tm-v18";
+const CACHE = "tm-__V__";
 const OFF = "tm-offline";   // aufs Handy geladene Tonies – bleibt bei Updates erhalten
 const API = "tm-api";       // letzter bekannter Stand für die Anzeige ohne Netz
-const SHELL = ["/", "/static/style.css?v=18", "/static/i18n.js?v=18", "/static/app.js?v=18", "/static/vendor/icons.svg?v=18", "/static/vendor/Sortable.min.js", "/static/icons/icon.svg?v=2"];
+const SHELL = ["/", "/static/style.css?v=__V__", "/static/i18n.js?v=__V__", "/static/app.js?v=__V__", "/static/admin.js?v=__V__", "/static/vendor/icons.svg?v=__V__", "/static/vendor/Sortable.min.js", "/static/icons/icon.svg?v=2"];
 const PLAY = /^\/api\/tags\/[0-9a-f]{16}\/play$/;
 const LAST = [/^\/api\/tags$/, /^\/api\/tonies$/, /^\/api\/tonies\/\d+$/, /^\/api\/kids$/, /^\/api\/settings$/, /^\/api\/tags\/[0-9a-f]{16}\/chapters$/, /^\/img\//];
 

@@ -1,6 +1,8 @@
 "use strict";
 /* Teddy Manager – Frontend ohne Build-Schritt. Texte: i18n.js, Icons: vendor/icons.svg (Lucide). */
 
+const ASSETS = new URL(document.currentScript.src).searchParams.get("v") || "";   // Prüfsumme der Dateien, setzt der Server ein
+
 const COLORS = [
   ["rot", "#e53935"], ["orange", "#fb8c00"], ["gelb", "#fdd835"], ["limette", "#7cb342"],
   ["gruen", "#2e7d32"], ["tuerkis", "#00acc1"], ["hellblau", "#42a5f5"], ["blau", "#1e3a8a"],
@@ -22,7 +24,7 @@ function icon(name, cls = "") {
   s.setAttribute("class", "ic " + cls);
   s.setAttribute("aria-hidden", "true");
   const u = document.createElementNS(SVGNS, "use");
-  u.setAttribute("href", `/static/vendor/icons.svg?v=18#i-${name}`);
+  u.setAttribute("href", `/static/vendor/icons.svg?v=${ASSETS}#i-${name}`);
   s.append(u);
   return s;
 }
@@ -37,7 +39,27 @@ function h(tag, attrs, ...kids) {
     else el.setAttribute(k, v);
   }
   for (const k of kids.flat()) if (k != null && k !== false) el.append(k.nodeType ? k : String(k));
+  if (attrs && attrs.onclick && /^(LI|DIV|SPAN)$/.test(el.tagName)) pressable(el);
   return el;
+}
+/* Klickbare Zeilen auch mit Tastatur und Vorleseprogramm bedienbar machen. In einer Liste trägt der Text die Rolle, damit die Liste
+   eine bleibt; der Klick wandert von dort zur Zeile hoch. */
+function pressable(el) {
+  const target = el.tagName === "LI" ? el.querySelector(".main") : el;
+  if (!target || target.querySelector("button, a, input, select")) return;
+  target.setAttribute("role", "button"); target.tabIndex = 0;
+  target.addEventListener("keydown", (e) => { if (e.target === target && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); target.click(); } });
+}
+/* Griff zum Sortieren: ziehen oder mit den Pfeiltasten verschieben */
+function sortHandle(onMove) {
+  return h("span", { class: "handle", role: "button", tabindex: 0, "aria-label": t("sortHandle"), onkeydown: (e) => {
+    const li = e.currentTarget.closest("li"), other = e.key === "ArrowUp" ? li.previousElementSibling : e.key === "ArrowDown" ? li.nextElementSibling : null;
+    if (!other) return;
+    e.preventDefault();
+    if (e.key === "ArrowUp") other.before(li); else other.after(li);
+    e.currentTarget.focus();
+    clearTimeout(sortHandle.timer); sortHandle.timer = setTimeout(() => onMove(li.parentElement), 900);
+  } }, icon("grip-vertical"));
 }
 const $ = (s) => document.querySelector(s);
 const fmt = (sec) => {
@@ -103,15 +125,31 @@ function toast(text, { err = false, undo = null, ms = 3500, undoLabel = "" } = {
 /* ---------- Sheet ---------- */
 function openSheet(title, ...content) {
   const sh = $("#sheet");
-  sh.replaceChildren(h("div", { class: "grab" }), title ? h("h2", {}, title) : "", ...content);
+  if (sh.hidden) S.sheetFrom = document.activeElement;
+  sh.replaceChildren(h("div", { class: "grab" }), title ? h("h2", { id: "sheet-title" }, title) : "",
+    h("button", { class: "row-btn sheet-x", "aria-label": t("close"), onclick: closeSheet }, icon("x")), ...content);
   sh.hidden = false; $("#sheet-backdrop").hidden = false;
   sh.scrollTop = 0;
+  sh.focus({ preventScroll: true });
   return sh;
 }
 function closeSheet() {
+  const open = !$("#sheet").hidden;
   $("#sheet").hidden = true; $("#sheet-backdrop").hidden = true;
   if (S.sheetClose) { const f = S.sheetClose; S.sheetClose = null; f(); }
+  if (open && S.sheetFrom && S.sheetFrom.isConnected) S.sheetFrom.focus({ preventScroll: true });
 }
+document.addEventListener("keydown", (e) => {
+  const sh = $("#sheet");
+  if (sh.hidden) return;
+  if (e.key === "Escape") return closeSheet();
+  if (e.key !== "Tab") return;             // der Fokus bleibt im geöffneten Blatt
+  const all = [...sh.querySelectorAll("button, a[href], input, select, textarea, summary, [tabindex='0']")].filter((x) => !x.disabled && x.offsetParent);
+  if (!all.length) return;
+  const first = all[0], last = all[all.length - 1], now = document.activeElement;
+  if (e.shiftKey && (now === first || now === sh)) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && now === last) { e.preventDefault(); first.focus(); }
+});
 $("#sheet-backdrop").addEventListener("click", closeSheet);
 
 /* ---------- Player (Mini-Player mit Spulen) ---------- */
@@ -140,9 +178,9 @@ function miniPlayer(title) {
     range.addEventListener("input", () => { if (isFinite(player.duration)) player.currentTime = +range.value; });
     const ch = chapters.length > 1;
     mini = h("div", { id: "mini" },
-      ch ? h("button", { class: "row-btn", "aria-label": "Prev", onclick: () => jumpChapter(-1) }, icon("chevron-left")) : "",
-      h("button", { class: "row-btn mini-pp", onclick: () => (player.paused ? player.play() : player.pause()) }, icon("pause")),
-      ch ? h("button", { class: "row-btn", "aria-label": "Next", onclick: () => jumpChapter(1) }, icon("chevron-right")) : "",
+      ch ? h("button", { class: "row-btn", "aria-label": t("prevChapter"), onclick: () => jumpChapter(-1) }, icon("chevron-left")) : "",
+      h("button", { class: "row-btn mini-pp", "aria-label": t("playPause"), onclick: () => (player.paused ? player.play() : player.pause()) }, icon("pause")),
+      ch ? h("button", { class: "row-btn", "aria-label": t("nextChapter"), onclick: () => jumpChapter(1) }, icon("chevron-right")) : "",
       h("div", { class: "mini-main" }, h("div", { class: "mini-title" }), ch ? h("div", { class: "mini-chapter" }) : "",
         h("div", { class: "mini-line" }, range, h("span", { class: "mini-time" }, "0:00"))),
       h("button", { class: "row-btn mini-sleep" + (sleepT ? " on" : ""), "aria-label": t("ptimer"), onclick: openSleepTimer }, icon("moon"), h("span", { class: "mini-sleep-left" })),
@@ -607,6 +645,7 @@ function drawTonies(nav, tags) {
       toast(t("archived"), { undo: async () => { await Promise.all(unknown.map((x) => api(`/api/tags/${x.uid}/archive`, { method: "DELETE" }))); viewTonies(); } });
       viewTonies();
     })) : "";
+  const adopt = unknown.some((x) => x.has_content) ? h("div", { class: "banner" }, h("button", { class: "grow", onclick: openAdopt }, icon("download"), t("adoptBanner"))) : "";
   const grid = h("div", { class: "grid" }, ...active.map(tonieTile),
     h("button", { class: "tile add", onclick: openLearn }, h("div", { class: "pic" }, icon("plus", "xl")), h("div", { class: "name" }, t("add"))));
   const more = h("ul", { class: "list card nav-list" },
@@ -614,7 +653,7 @@ function drawTonies(nav, tags) {
     archivedN ? navRow("archive", t("archiveTitle"), archivedN, "#archiv") : "");
   const welcome = S.tonies.length ? "" : (drawTonies.card = drawTonies.nav === nav && drawTonies.card || welcomeCard());
   drawTonies.nav = nav;
-  show("tonies", welcome, banner, grid, more.children.length ? more : "");
+  show("tonies", welcome, banner, adopt, grid, more.children.length ? more : "");
   clearInterval(S.poll);
   if (S.tonies.some((x) => BUSY.includes(x.status))) S.poll = setInterval(async () => {
     const d = await api("/api/tonies", { quiet: true }).catch(() => null);
@@ -701,8 +740,21 @@ async function openLearn() {
           h("div", { class: "s" }, dot(x.has_content ? t("hasContent") : "", x.archived ? t("archived") : ""))),
         icon("chevron-right", "muted")))));
   }
+  let nfcStop = null;
+  if (nfcOk()) {
+    box.append(h("div", { class: "center" }, btn("smartphone", t("nfcScan"), async (e) => {
+      const b = e.currentTarget;
+      try {
+        nfcStop = await nfcScan(async (uid) => {
+          const mine = S.tonies.find((x) => x.uid === uid);
+          if (mine) { closeSheet(); location.hash = `#tonie/${mine.id}`; } else found({ uid });
+        });
+        b.disabled = true; b.lastChild.textContent = t("nfcHold");
+      } catch (err) { toast(t("nfcFailed"), { err: true }); }
+    })));
+  }
   openSheet(t("addTonie", { term: S.term }), box);
-  S.sheetClose = () => (stopped = true);
+  S.sheetClose = () => { stopped = true; if (nfcStop) nfcStop(); };
 
   function found(tag) {
     stopped = true;
@@ -865,9 +917,10 @@ function sleepEditor(x) {
 function playlistEditor() {
   const x = S.cur;
   const list = h("ul", { class: "list" });
+  const order = (ul) => savePlaylist([...ul.children].map((li) => +li.dataset.id));
   for (const m of x.tracks) {
     list.append(h("li", { class: "row", "data-id": m.id },
-      h("span", { class: "handle", "aria-label": "Sort" }, icon("grip-vertical")),
+      sortHandle(order),
       thumb(m.cover, kindIcon(m.kind)),
       h("div", { class: "main" }, h("div", { class: "t" }, m.title),
         h("div", { class: "s" }, dot(m.chapters > 1 ? `${m.chapters} ${t("chapters")}` : "", m.album && m.album !== m.title ? m.album : m.artist, fmt(m.net_duration)))),
@@ -875,7 +928,7 @@ function playlistEditor() {
       iconBtn("x", t("del"), () => savePlaylist(x.tracks.filter((y) => y !== m).map((y) => y.id), m.title, x.tracks.map((y) => y.id)))));
   }
   if (window.Sortable) Sortable.create(list, { handle: ".handle", animation: 150,
-    onEnd: () => savePlaylist([...list.children].map((li) => +li.dataset.id)) });
+    onEnd: () => order(list) });
   return h("div", {},
     x.tracks.length ? list : h("p", { class: "empty" }, t("noTracks")),
     x.tracks.length ? h("p", { class: "muted small" }, dot(`${x.chapters} ${t("chapters")}`, fmtLong(x.duration))) : "",
@@ -1353,16 +1406,14 @@ async function deleteMedia(items, label) {
 
 function openGroup(g) {
   const album = h("input", { type: "text", value: g.album });
+  const order = (ul) => Promise.all([...ul.children].map((li, i) => api(`/api/media/${li.dataset.id}`, { method: "PATCH", json: { album_pos: i } })));
   const list = h("ul", { class: "list" }, ...g.parts.map((p) => {
     const li = mediaRow(p, true);
-    li.prepend(h("span", { class: "handle" }, icon("grip-vertical")));
+    li.prepend(sortHandle(order));
     li.dataset.id = p.id;
     return li;
   }));
-  if (window.Sortable) Sortable.create(list, { handle: ".handle", animation: 150, onEnd: async () => {
-    const ids = [...list.children].map((li) => +li.dataset.id);
-    await Promise.all(ids.map((id, i) => api(`/api/media/${id}`, { method: "PATCH", json: { album_pos: i } })));
-  } });
+  if (window.Sortable) Sortable.create(list, { handle: ".handle", animation: 150, onEnd: () => order(list) });
   const sortByName = btn("arrow-down-a-z", t("sortByName"), async () => {
     const ids = [...g.parts].sort((a, b) => natCmp(a.title, b.title) || natCmp(a.orig_name || "", b.orig_name || "")).map((p) => p.id);
     await Promise.all(ids.map((id, i) => api(`/api/media/${id}`, { method: "PATCH", json: { album_pos: i } })));
@@ -1711,20 +1762,22 @@ function segChoice(options, current, onPick) {
 
 async function viewUpdates() {
   setHeader(t("updTitle"), "#einstellungen");
-  const [u, chk] = await Promise.all([api("/api/updates"), api("/api/update-check", { quiet: true }).catch(() => ({}))]);
+  const [u, chk, can] = await Promise.all([api("/api/updates"), api("/api/update-check", { quiet: true }).catch(() => ({})),
+    api("/api/update", { quiet: true }).catch(() => ({}))]);
   const when = (r) => r ? `${relTime(r.time)} · ${t("upd_" + r.result) || r.result}${r.message && r.result === "failed" ? ": " + r.message : ""}` : t("updNever");
   const line = (ic, name, ver, last, extra) => h("li", { class: "row nav-row" }, icon(ic),
     h("div", { class: "main" }, h("div", { class: "t" }, name, " ", h("span", { class: "muted" }, ver || "–")),
       h("div", { class: "s" }, t("updLast"), ": ", when(last)), extra || ""));
   const auto = u.auto || {};
-  const cmd = (txt) => h("div", { class: "cmd" }, h("code", {}, txt),
+  const cmd = (txt) => h("div", { class: "cmd" }, h("code", { tabindex: 0 }, txt),
     iconBtn("copy", t("copy"), async () => { if (await copyText(txt)) toast(t("copied")); }));
   show("einstellungen",
     h("ul", { class: "list card nav-list" },
       line("box", "Teddy Manager", u.version, u.teddy_manager,
         chk.newer ? h("div", { class: "s" }, h("a", { href: chk.url, target: "_blank", rel: "noopener" }, t("updateAvail", { x: chk.latest }))) : ""),
       line("hard-drive", "TeddyCloud", u.tc_version, u.teddycloud)),
-    h("div", { class: "card" },
+    can.possible && chk.newer ? h("div", { class: "card" }, h("p", {}, t("updAppText")), updateButton(chk.latest)) : "",
+    can.possible ? h("p", { class: "muted small center" }, chk.newer ? "" : t("upd_current")) : h("div", { class: "card" },
       h("p", {}, icon(auto.teddy_manager ? "circle-check" : "circle", "sm"), " ",
         auto.teddy_manager ? t("updAutoOn", { d: auto.day || 1, h: auto.hour ?? 4 }) + (auto.teddycloud ? "" : " " + t("updOnlyTm")) : t("updAutoOff")),
       h("p", { class: "muted small" }, u.source === "github" ? t("updFromGithub") : t("updLocal")),
@@ -1754,7 +1807,7 @@ async function viewTeddyCloud(st, untested) {
       st.teddycloud ? `${t("connected")} · ${st.tc_version}` : c.auth ? t("tcAuthBanner") : t("offline")),
     !st.teddycloud && c.error ? h("p", { class: "muted small" }, srv(c.error)) : "",
     !st.teddycloud ? h("p", { class: "muted small" }, t("tcRetryText")) : "",
-    untested ? h("p", { class: "warn-text small" }, t("untested", { x: st.tc_version })) : "");
+    untested ? h("p", { class: "warn-text small" }, t("compatText")) : "");
   const checks = h("ul", { class: "list card nav-list" }, h("li", { class: "row nav-row muted" }, icon("circle"), t("checking")));
   const runChecks = async (fresh) => {
     const d = await api("/api/setup" + (fresh ? "?fresh=1" : ""), { quiet: true }).catch(() => null);
@@ -1764,6 +1817,7 @@ async function viewTeddyCloud(st, untested) {
   show("einstellungen", status, checks,
     h("ul", { class: "list card nav-list" },
       navRow("refresh-cw", t("syncAll"), "", null, async () => { await api("/api/sync", { method: "POST" }); toast(t("syncing")); }),
+      navRow("download", t("adopt"), "", null, openAdopt),
       navRow("download", t("tcTonies"), "", null, async () => {
         toast(t("tcToniesRunning"));
         await api("/api/teddycloud/tonies-update", { method: "POST" }); toast(t("tcToniesDone"));
@@ -1779,9 +1833,12 @@ async function viewSettings(sub) {
   if (sub === "kategorien") return viewCategories();
   if (sub === "handy") return viewOffline();
   if (sub === "updates") return viewUpdates();
+  if (sub === "zustand") return viewHealth();
+  if (sub === "protokoll") return viewJournal();
+  if (sub === "https") return viewHttps();
   setHeader(sub ? t("settings") : t("settings"), sub ? "#einstellungen" : "#tonies");
   const st = await api("/api/settings");
-  const untested = st.tc_version && ![].concat(st.tc_tested).includes(st.tc_version);
+  const untested = !!st.tc && st.tc.compat === false;
   if (sub === "teddycloud") return viewTeddyCloud(st, untested);
   if (sub === "pin") {
     setHeader(t("pin"), "#einstellungen");
@@ -1792,34 +1849,33 @@ async function viewSettings(sub) {
         btn("lock", t("setPin"), async () => { await api("/api/settings/pin", { method: "POST", json: { pin: pin.value } }); toast(t("pinSet")); location.hash = "#einstellungen"; }, "btn primary"),
         h("button", { class: "btn", disabled: !st.pin_set, onclick: async () => { await api("/api/settings/pin", { method: "POST", json: { pin: "" } }); toast(t("pinNone")); location.hash = "#einstellungen"; } }, icon("lock-open"), t("removePin")))));
   }
-  if (sub === "speicher") {
-    setHeader(t("storage"), "#einstellungen");
-    return show("einstellungen", h("ul", { class: "list card nav-list" },
-      h("li", { class: "row nav-row" }, icon("hard-drive"), h("div", { class: "main t" }, "Teddy Manager"), h("span", { class: "muted small" }, fmtBytes(st.usage))),
-      h("li", { class: "row nav-row" }, icon("hard-drive"), h("div", { class: "main t" }, t("free")), h("span", { class: "muted small" }, fmtBytes(st.free))),
-      navRow("download", t("backup"), "", null, () => { location.href = "/api/backup"; })));
-  }
+  if (sub === "speicher") return viewBackup(st);
   const imp = await api("/api/import/settings").catch(() => ({ enabled: false }));
-  const langSeg = segChoice(Object.entries(LANGS).map(([k, v]) => [k, k.toUpperCase()]), LANG, async (k) => {
-    LANG = k; try { localStorage.setItem("tm_lang", k); } catch (e) { /* egal */ }
+  const langPick = h("select", { "aria-label": t("language"), onchange: async (e) => {
+    const k = e.target.value;
+    await useLang(k); try { localStorage.setItem("tm_lang", k); } catch (err) { /* egal */ }
     await api("/api/settings/lang", { method: "POST", json: { lang: k } }).catch(() => {});
     applyLangStatic(); viewSettings();
-  });
-  langSeg.classList.add("mini-seg");
+  } }, ...Object.entries(LANGS).map(([k, v]) => h("option", { value: k, selected: k === LANG }, v)));
   const upd = await api("/api/update-check", { quiet: true }).catch(() => ({}));
-  show("einstellungen", h("ul", { class: "list card nav-list" },
-    h("li", { class: "row nav-row" }, icon("globe"), h("div", { class: "main t" }, t("language")), langSeg),
-    navRow("tags", t("categories"), "", "#einstellungen/kategorien"),
-    navRow("smile", t("kidsOpen"), "", "#kinder"),
-    st.boxlog.enabled ? navRow("clock", t("history"), st.boxlog.ok === false ? t("offline") : "", "#einstellungen/verlauf") : "",
-    navRow("box", t("boxes"), "", "#einstellungen/boxen"),
-    navRow("download", t("importTitle"), imp.enabled ? t("importOn") : t("importOff"), "#einstellungen/import"),
-    navRow(st.teddycloud && !untested ? "circle-check" : "triangle-alert", "TeddyCloud", st.teddycloud ? st.tc_version : t("offline"), "#einstellungen/teddycloud"),
-    navRow("lock", t("pin"), st.pin_set ? t("importOn") : t("importOff"), "#einstellungen/pin"),
-    navRow("refresh-cw", t("updTitle"), upd.newer ? t("updateAvail", { x: upd.latest }) : "", "#einstellungen/updates"),
-    navRow("hard-drive", t("storage"), fmtBytes(st.usage), "#einstellungen/speicher"),
-    offOk() ? navRow("smartphone", t("offTitle"), String(Object.keys(offIndex()).length || ""), "#einstellungen/handy") : "",
-    navRow("info", t("help"), "", "#hilfe")),
+  show("einstellungen",
+    h("ul", { class: "list card nav-list" },
+      h("li", { class: "row nav-row" }, icon("globe"), h("div", { class: "main t" }, t("language")), langPick),
+      navRow("tags", t("categories"), "", "#einstellungen/kategorien"),
+      navRow("download", t("importTitle"), imp.enabled ? t("importOn") : t("importOff"), "#einstellungen/import"),
+      navRow("smile", t("kidsOpen"), "", "#kinder"),
+      offOk() ? navRow("smartphone", t("offTitle"), String(Object.keys(offIndex()).length || ""), "#einstellungen/handy") : ""),
+    h("ul", { class: "list card nav-list" },
+      navRow(st.teddycloud && !untested ? "circle-check" : "triangle-alert", "TeddyCloud", st.teddycloud ? st.tc_version : t("offline"), "#einstellungen/teddycloud"),
+      navRow("box", t("boxes"), "", "#einstellungen/boxen"),
+      st.boxlog.enabled ? navRow("clock", t("history"), st.boxlog.ok === false ? t("offline") : "", "#einstellungen/verlauf") : ""),
+    h("ul", { class: "list card nav-list" },
+      navRow(st.problems ? "triangle-alert" : "circle-check", t("health"), st.problems ? t("problemsN", { n: st.problems }) : t("allGoodShort"), "#einstellungen/zustand"),
+      navRow("refresh-cw", t("updTitle"), upd.newer ? t("updateAvail", { x: upd.latest }) : "", "#einstellungen/updates"),
+      navRow("hard-drive", t("storage"), fmtBytes(st.usage), "#einstellungen/speicher"),
+      navRow("key-round", t("pin"), st.pin_set ? t("importOn") : t("importOff"), "#einstellungen/pin"),
+      navRow("lock", t("https"), location.protocol === "https:" ? t("importOn") : "", "#einstellungen/https"),
+      navRow("info", t("help"), "", "#hilfe")),
     h("p", { class: "muted small center" }, `Teddy Manager ${st.version}`,
       upd.newer ? h("a", { href: upd.url, target: "_blank", rel: "noopener", class: "upd" }, " · " + t("updateAvail", { x: upd.latest })) : ""));
 }
@@ -2137,7 +2193,7 @@ async function viewKids() {
   const { tiles } = await api("/api/kids");
   // Ausgang: 1,5 s gedrückt halten (Kinder kommen nicht versehentlich heraus), danach ggf. PIN
   let hold, held = false;
-  const exit = h("button", { class: "kids-exit", "aria-label": t("exitKids") },
+  const exit = h("button", { class: "kids-exit", title: t("exitKids") },
     h("span", { class: "kids-exit-fill" }), icon("lock", "sm"), h("span", {}, t("holdToExit")));
   const leave = async () => {
     held = true; player.pause(); kidsExitFullscreen();
@@ -2229,9 +2285,10 @@ async function viewHistory() {
     const st = await Promise.race([fetch("/api/settings").then((r) => r.json()), new Promise((_, rej) => setTimeout(() => rej(new Error("langsam")), 2000))]);
     S.term = st.term; S.termPlural = st.term_plural;
     let stored = null; try { stored = localStorage.getItem("tm_lang"); } catch (e) { /* egal */ }
-    if (!stored && st.lang && I18N[st.lang]) LANG = st.lang;
+    if (!stored && st.lang && LANGS[st.lang]) LANG = st.lang;
     if (!st.lang) api("/api/settings/lang", { method: "POST", json: { lang: LANG, initial: true }, quiet: true }).catch(() => {});
   } catch (e) { /* offline */ }
+  await useLang(LANG);
   applyLangStatic();
   route();
   pollPlaced();
