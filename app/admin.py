@@ -1,4 +1,5 @@
 """Verwaltung: Zustand, Benachrichtigungen, Sicherung, HTTPS, Updates, Übernahme vorhandener Figuren."""
+import logging
 import os
 import re
 import secrets
@@ -12,6 +13,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 
 from . import backup, compat, config, db, journal, media, security, setup, sources, tc, tls, vault, watch
+
+log = logging.getLogger("admin")
 
 router = APIRouter()
 
@@ -223,6 +226,7 @@ def adopt(body: dict = Body(...)):
             continue
         try:
             done.append(sources.adopt(item, str(want.get("name") or "") or None))
-        except (OSError, ValueError, IndexError, KeyError) as e:
-            failed.append({"name": item["name"], "error": str(e)[:200]})
+        except (OSError, ValueError, IndexError, KeyError):
+            log.exception("Übernehmen fehlgeschlagen: %s", item["name"])
+            failed.append({"name": item["name"]})
     return {"adopted": done, "failed": failed}

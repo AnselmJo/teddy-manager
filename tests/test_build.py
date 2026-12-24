@@ -1,7 +1,8 @@
 """Einschlafmodus und Schnittbereiche – reine Logik, ohne ffmpeg/TeddyCloud."""
 import json
+import threading
 
-from app import builder, config
+from app import builder, config, db
 
 
 def media_row(sha, duration, cuts=()):
@@ -57,3 +58,25 @@ def test_clip_only_counts_cuts_inside():
     m.update(clip_start=300.0, clip_end=400.0)
     u = builder.units_for([m])[0]
     assert u["cuts"] == [[310.0, 320.0]] and abs(u["duration"] - 90) < 1e-6
+
+
+def test_change_while_building_is_not_reported_as_finished():
+    """Wer während eines Baus „Auf Tonie laden“ tippt, sieht den Tonie sofort wieder in der Warteschlange."""
+    with db.tx() as c:
+        tid = c.execute("INSERT INTO tonies(uid,name,color,created) VALUES('E00403500BBB0001','x','blau',0)").lastrowid
+    w = builder.Worker.__new__(builder.Worker)
+    w.cv, w.due, w.current = threading.Condition(), {}, tid
+
+    def status():
+        return db.q1("SELECT status FROM tonies WHERE id=?", (tid,))["status"]
+    w.mark(tid, 0)
+    w.done(tid, "ok")
+    assert status() == "queued" and w.current is None
+    w.due.clear()
+    w.current = tid
+    w.done(tid, "ok")
+    assert status() == "ok"
+    w.mark(tid, 0)
+    assert status() == "queued"
+    with db.tx() as c:
+        c.execute("DELETE FROM tonies WHERE id=?", (tid,))

@@ -6,9 +6,7 @@ import os
 import shutil
 import time
 
-import httpx
-
-from . import builder, config, db, media, tc, toniesjson
+from . import builder, config, db, media, security, tc, toniesjson
 
 log = logging.getLogger("sources")
 _cache = {}
@@ -23,7 +21,9 @@ def tag_titles():
 
 
 def source_info(rel, tag_info=None):
-    p = os.path.join(config.LIB_DIR, rel)
+    p = os.path.normpath(os.path.join(config.LIB_DIR, rel))
+    if not p.startswith(os.path.normpath(config.LIB_DIR) + os.sep):
+        raise ValueError("Datei?")
     st = os.stat(p)
     hit = _cache.get(rel)
     if hit and hit[0] == st.st_mtime:
@@ -48,9 +48,7 @@ def cover_from(url, label):
     if not url or not toniesjson.known_pic(url):
         return None
     try:
-        r = httpx.get(url, timeout=15, follow_redirects=True)
-        r.raise_for_status()
-        return media.store_image(r.content, "teddycloud", label[:120])
+        return media.store_image(security.fetch(url, 15, limit=10_000_000), "teddycloud", label[:120])
     except Exception as e:
         log.info("Cover %s nicht geladen (offline?): %s", url, e)
         return None

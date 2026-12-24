@@ -1852,8 +1852,8 @@ def station_check(body: dict = Body(...)):
     url = str(body.get("url", "")).strip()
     try:
         security.check_url(url)
-    except security.Blocked as e:
-        return {"ok": False, "message": str(e)}
+    except security.Blocked:
+        return {"ok": False, "message": "Adresse nicht erlaubt."}
     ok, msg = media.check_stream(url)
     return {"ok": ok, "message": msg}
 

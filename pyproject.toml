@@ -35,6 +35,8 @@ addopts = "-q"
 [tool.coverage.run]
 source = ["app"]
 branch = true
+patch = ["subprocess"]      # tests/test_whole_way.py starts the app the way the container does
+sigterm = true
 
 [tool.coverage.report]
 exclude_also = ["if __name__ == .__main__.:"]

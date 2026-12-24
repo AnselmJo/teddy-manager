@@ -17,7 +17,8 @@ ruff check . && pytest
 DATA_DIR=/tmp/tm/data LIB_DIR=/tmp/tm/library IMG_DIR=/tmp/tm/img/teddy-manager TC_CONFIG_DIR=/tmp/tm TC_URL=http://localhost:80 python -m app
 ```
 
-Then open <http://localhost:8000>. With a real TeddyCloud (a test installation, not your own one):
+Then open <http://localhost:8000>. `tests/test_whole_way.py` does the same against a small stand-in for TeddyCloud
+(`tests/fake_teddycloud.py`), so most things can be tested without Docker. With a real TeddyCloud (a test installation, not your own one):
 
 - `python tests/e2e/run.py http://localhost:8090` goes from upload to playback, with both encoders, backup and restore
 - `sh tests/e2e/update.sh <image> <teddycloud container> <empty folder>` covers installer, update from the app, way back, uninstaller

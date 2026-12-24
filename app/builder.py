@@ -295,7 +295,7 @@ def reconcile(tid, force=False):
     if old_new:
         remove_old_build(*old_new)
 
-    set_status(tid, "empty" if d["kind"] == "empty" else "ok", "")
+    worker.done(tid, "empty" if d["kind"] == "empty" else "ok")
 
 
 class Worker(threading.Thread):
@@ -316,6 +316,13 @@ class Worker(threading.Thread):
         if self.current != tid:
             with db.tx() as c:
                 c.execute("UPDATE tonies SET status='queued', status_msg='' WHERE id=? AND deleted_at IS NULL", (tid,))
+
+    def done(self, tid, status):
+        """Fertig – außer jemand hat den Tonie währenddessen geändert: Dann steht er gleich wieder an und gilt nicht als fertig."""
+        with self.cv:
+            set_status(tid, "queued" if tid in self.due else status, "")
+            if self.current == tid:
+                self.current = None
 
     def mark_all(self, delay=0, force=False):
         for r in db.q("SELECT id FROM tonies"):
