@@ -494,3 +494,10 @@ input[type=checkbox] { flex: none; width: 22px; height: 22px; min-height: 0; acc
 .sheet-x { position: absolute; top: 10px; right: 10px; }
 #sheet h2 { padding-right: 44px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } .kids-exit.holding .kids-exit-fill { transition-duration: 1.5s !important; } }
+
+/* Aufnehmen und QR-Code */
+.rec-btn { width: 96px; height: 96px; border-radius: 50%; border: 0; margin: 12px auto; display: grid; place-items: center; background: var(--accent); color: #fff; cursor: pointer; }
+.rec-btn.on { background: #c62828; }
+.rec-time { font-variant-numeric: tabular-nums; }
+.rec-play { width: 100%; }
+.qr { width: min(260px, 70vw); border-radius: 12px; background: #fff; }

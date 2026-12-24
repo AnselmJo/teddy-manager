@@ -216,6 +216,22 @@ def probe(path):
     return json.loads(out)
 
 
+def add_length(path):
+    """Browser schreiben Aufnahmen fortlaufend, ohne die Länge am Anfang. Einmal umpacken, ohne neu zu kodieren: Dann stimmt
+    die Länge, und man kann spulen. -> Dauer"""
+    out = path + ".mka"
+    try:
+        with OggView(path) as p:
+            _run(["ffmpeg", "-hide_banner", "-v", "error", "-y", *SAFE_INPUT, "-i", p, "-map", "0:a:0", "-c", "copy",
+                  "-f", "webm" if "webm" in probe(path)["format"]["format_name"] else "matroska", out], timeout=600)
+        duration = float(probe(out)["format"].get("duration") or 0)
+        if duration:
+            os.replace(out, path)
+        return duration
+    finally:
+        discard(out)
+
+
 def _tags(info):
     tags = {}
     for src in [info.get("format", {})] + info.get("streams", []):

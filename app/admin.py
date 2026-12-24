@@ -195,7 +195,7 @@ def update_status():
         return {"possible": False, "step": ""}
     try:
         r = httpx.get(_helper() + "/update", timeout=10)
-        return r.json() if r.status_code == 200 else {"possible": False, "step": ""}
+        return {**r.json(), "auto": db.get_setting("auto_update") == "1"} if r.status_code == 200 else {"possible": False, "step": ""}
     except (httpx.HTTPError, ValueError):
         return {"possible": False, "step": ""}
 

@@ -54,6 +54,7 @@ def world(request, tmp_path_factory):
         time.sleep(0.2)
     cloud.shared, cloud.base = shared, base
     yield cloud, c
+    assert not cloud.asked_wrongly
     p.send_signal(signal.SIGTERM)
     assert p.wait(10) in (0, -signal.SIGTERM)           # hält zügig an, docker stop wartet nur 10 s
     cloud.server.should_exit = True

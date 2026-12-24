@@ -35,6 +35,17 @@ def _marker(folder):
     return name
 
 
+def _index(area, remote):
+    """Inhalt unseres Ordners. Nach einem Ordner, den es nicht gibt, darf man nicht fragen: TeddyCloud trennt dann nur die Verbindung,
+    als wäre sie weg. Deshalb von oben her nachsehen."""
+    path = ""
+    for part in remote.split("/"):
+        if not any(f.get("name") == part and f.get("isDir") for f in tc.file_index(path or "/", area)):
+            return []
+        path += "/" + part
+    return tc.file_index(path, area)
+
+
 def listing(area, fresh=False):
     """{Name: Größe} der Dateien, die TeddyCloud in unserem Ordner sieht. Stellt dabei fest, ob er geteilt ist."""
     folder, remote = (f() for f in AREAS[area])
@@ -43,14 +54,7 @@ def listing(area, fresh=False):
         if old and not fresh and time.time() - old[0] < KEEP_S:
             return old[1]
         marker = _marker(folder)
-        try:
-            files = {f.get("name"): f.get("size") for f in tc.file_index("/" + remote, area) if not f.get("isDir")}
-        except (tc.AuthRequired, tc.Unexpected):
-            raise
-        except tc.TCError:
-            if tc.STATE["ok"] is False:
-                raise
-            files = {}              # den Ordner gibt es dort (noch) nicht
+        files = {f.get("name"): f.get("size") for f in _index(area, remote) if not f.get("isDir")}
         shared = marker in files
         if shared != STATE[area]:
             log.info("%s: %s", area, "Ordner ist mit TeddyCloud geteilt" if shared else "nicht geteilt, Dateien werden hochgeladen")

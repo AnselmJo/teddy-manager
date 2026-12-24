@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import io
 import json
 import logging
 import logging.handlers
@@ -17,6 +18,7 @@ import time
 from contextlib import asynccontextmanager
 
 import httpx
+import segno
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
@@ -282,6 +284,26 @@ def teddycloud_status():
     return tc_status()
 
 
+@app.get("/api/teddycloud/cloud")
+def tonies_cloud():
+    """Verbindung von TeddyCloud zur Tonies-Cloud: Darüber kommen die Inhalte der Original-Tonies."""
+    try:
+        return {"on": tc.setting("cloud.enabled") == "true"}
+    except tc.TCError as e:
+        raise HTTPException(502, str(e)) from e
+
+
+@app.post("/api/teddycloud/cloud")
+def tonies_cloud_switch(body: dict = Body(...)):
+    need(isinstance(body.get("on"), bool), "?")
+    try:
+        compat.guard()
+        tc.set_setting("cloud.enabled", "true" if body["on"] else "false")
+    except tc.TCError as e:
+        raise HTTPException(502, str(e)) from e
+    return {"on": body["on"]}
+
+
 @app.post("/api/teddycloud/address")
 def teddycloud_address(body: dict = Body(...)):
     need(not config.TC_URL_FIXED, "Die Adresse ist in der Compose-Datei festgelegt (TC_URL).")
@@ -401,6 +423,33 @@ def update_check():
     return {"enabled": True, "current": VERSION, "latest": d.get("latest"), "url": d.get("url"), "newer": newer}
 
 
+def auto_update():
+    """Nachts eine neue Version einspielen, wenn das gewünscht und aus der App möglich ist. Klappt eine Version nicht,
+    bleibt die alte (helper.py), und es bleibt bei dem einen Versuch."""
+    if db.get_setting("auto_update") != "1" or time.localtime().tm_hour != 4 or worker.busy():
+        return
+    new = update_check()
+    if new.get("newer") and db.get_setting("auto_update_tried") != new["latest"] and admin.update_status().get("possible"):
+        db.set_setting("auto_update_tried", new["latest"])
+        log.info("Neue Version %s wird eingespielt", new["latest"])
+        admin.update_start()
+
+
+@app.post("/api/settings/auto-update")
+def settings_auto_update(body: dict = Body(...)):
+    db.set_setting("auto_update", "1" if body.get("on") is True else None)
+    return {"on": body.get("on") is True}
+
+
+@app.get("/qr.svg")
+def qr_code(request: Request):
+    """Adresse dieser App als QR-Code, um sie auf dem Handy zu öffnen."""
+    out = io.BytesIO()
+    url = config.PUBLIC_URL or f"{request.url.scheme}://{request.headers.get('host', '')}"
+    segno.make(url + "/", error="m", micro=False).save(out, kind="svg", border=4, scale=8, dark="#000", light="#fff")
+    return Response(out.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/settings/lang")
 def settings_lang(body: dict = Body(...)):
     lang = body.get("lang")
@@ -489,10 +538,17 @@ def classify_tags():
     return out
 
 
+def describe_events(events):
+    known = {}
+    for ruid in {e["ruid"] for e in events}:        # dieselbe Figur nur einmal bei TeddyCloud erfragen
+        known[ruid] = describe_event({"ruid": ruid})
+    return [{**known[e["ruid"]], "ts": e["ts"], "box": boxlog.box_name(e["box"])} for e in events]
+
+
 def describe_event(ev):
     uid = tc.ruid_to_uid(ev["ruid"])
     t = db.q1("SELECT * FROM tonies WHERE uid=? AND deleted_at IS NULL", (uid,))
-    out = {"ruid": ev["ruid"], "uid": uid, "ts": ev["ts"], "kind": ev["kind"]}
+    out = {"ruid": ev["ruid"], "uid": uid, "ts": ev.get("ts"), "box": boxlog.box_name(ev.get("box"))}
     if t:
         own = img_url(t["image_id"])
         out.update(type="custom", tonie_id=t["id"], name=t["name"], hex=config.color_hex(t["color"]),
@@ -512,14 +568,16 @@ def describe_event(ev):
 
 @app.get("/api/events/latest")
 def events_latest():
-    """Zuletzt auf eine Box gelegte Figur (aus dem TeddyCloud-Log)."""
+    """Zuletzt auf eine Box gelegte Figur."""
+    boxlog.looked()
     ev = db.q1("SELECT * FROM tag_events ORDER BY ts DESC LIMIT 1")
     return {**boxlog.status(), "event": describe_event(ev) if ev else None}
 
 
 @app.get("/api/events")
 def events_list(limit: int = 40):
-    return {"events": [describe_event(e) for e in db.q("SELECT * FROM tag_events ORDER BY ts DESC LIMIT ?", (min(limit, 200),))]}
+    return {"events": describe_events(db.q("SELECT * FROM tag_events ORDER BY ts DESC LIMIT ?", (max(1, min(limit, 200)),))),
+            "top": [{**describe_event({"ruid": ruid}), "count": n} for ruid, n in boxlog.favourites()]}
 
 
 @app.get("/api/tags")
@@ -549,6 +607,7 @@ def learn_start():
 @app.get("/api/learn/poll")
 def learn_poll(token: str):
     need(token in _learn, "Abgelaufen.", 404)
+    boxlog.looked()
     snapshot = _learn[token][0]
     try:
         tags_now = classify_tags()
@@ -730,6 +789,10 @@ def boxes_list():
             item.update(boxplan.current_values(b["ID"]))
             if p.get("applied") == "evening" and p.get("day"):   # Tageswerte anzeigen, nicht die gerade aktiven Abendwerte
                 item.update(p["day"])
+            seen = tc.box_setting(b["ID"], "internal.last_connection")
+            item["seen"] = int(seen) if seen.isdigit() and int(seen) else None
+            last = db.q1("SELECT * FROM tag_events WHERE box=? ORDER BY ts DESC LIMIT 1", (b["ID"],))
+            item["last"] = describe_event(last) if last else None
             item["evening"] = p["evening"]
             item["evening_now"] = p.get("applied") == "evening"
             out.append(item)
@@ -882,6 +945,7 @@ def _ingest(tmp_path, orig_name, kind, sha, album, album_pos):
         return "doppelt", dup, ""
     try:
         meta = media.read_metadata(tmp_path, orig_name)
+        meta["duration"] = meta["duration"] or media.add_length(tmp_path)
     except Exception as e:
         os.remove(tmp_path)
         log.warning("Upload %s abgelehnt: %s", orig_name, e)
@@ -1984,9 +2048,11 @@ def housekeeping():
                     log.error("Sicherung fehlgeschlagen: %s", e)
                 purge()
                 journal.prune()
+                boxlog.prune()
                 tls.refresh()
                 toniesjson.fetch(7 * 86400)
                 last_day = day
+            auto_update()
             worker.mark_all(0)  # Abgleich prüfen (z. B. nach TeddyCloud-Neustart oder -Update)
         except Exception:
             log.exception("Hintergrundaufgabe fehlgeschlagen")

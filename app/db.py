@@ -166,6 +166,7 @@ MIGRATIONS = [
     ("media", "cat_at", "REAL"),                             # Zeitpunkt der automatischen Einordnung (NULL = offen)
     ("media", "cat_manual", "INTEGER NOT NULL DEFAULT 0"),   # 1 = von Hand gesetzt, Automatik lässt den Titel in Ruhe
     ("media", "ai_at", "REAL"),                              # Zeitpunkt, zu dem eine KI den Titel bewertet hat
+    ("tag_events", "box", "TEXT"),
     ("tonies", "sent_hash", "TEXT NOT NULL DEFAULT ''"),     # Stand, den TeddyCloud nachweislich hat (transfer.py)
     ("tonies", "category_id", "INTEGER"),                    # Thema des Tonies (Vorauswahl beim Hinzufügen)
 ]
@@ -173,7 +174,7 @@ MIGRATIONS = [
 EXTRA_SCHEMA = """
 CREATE TABLE IF NOT EXISTS hidden_tags(uid TEXT PRIMARY KEY, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS box_cache(uid TEXT NOT NULL, audio_id INTEGER NOT NULL, ts REAL NOT NULL, PRIMARY KEY(uid, audio_id));
-CREATE TABLE IF NOT EXISTS tag_events(id INTEGER PRIMARY KEY, ruid TEXT NOT NULL, ts REAL NOT NULL, kind TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tag_events(id INTEGER PRIMARY KEY, ruid TEXT NOT NULL, ts REAL NOT NULL, kind TEXT NOT NULL, box TEXT);
 CREATE INDEX IF NOT EXISTS tag_events_ts ON tag_events(ts);
 CREATE TABLE IF NOT EXISTS podcasts(
   id INTEGER PRIMARY KEY,

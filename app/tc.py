@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import socket
 import threading
 import time
@@ -142,7 +143,7 @@ def auth_headers():
 
 
 def request(method, path, *, params=None, data=None, json_body=None, content=None, headers=None, timeout=30.0,
-            idempotent=None, files=None):
+            idempotent=None):
     """Anfrage mit Wiederholung bei Netzwerkfehlern und Anmeldung bei 401. Gibt die Antwort (jeder Status) zurück.
     Nicht idempotente Anfragen (POST) werden nur wiederholt, wenn die Verbindung gar nicht zustande kam."""
     idempotent = method == "GET" if idempotent is None else idempotent
@@ -154,7 +155,7 @@ def request(method, path, *, params=None, data=None, json_body=None, content=Non
     while True:
         try:
             r = _client().request(method, path, params=params, data=data, json=json_body, content=content,
-                                  headers=headers, timeout=timeout, files=files)
+                                  headers=headers, timeout=timeout)
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError, httpx.ReadError,
                 httpx.ReadTimeout, httpx.PoolTimeout) as e:
             safe = idempotent or isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
@@ -292,10 +293,30 @@ def make_dir(path, area="library"):
     request("POST", "/api/dirCreate", params={"special": area}, content=path.encode(), idempotent=True)
 
 
+class _Form:
+    """Datei als Formular. Bis 0.7.1 legt TeddyCloud eine leere Datei an, wenn der Kopf und der Anfang der Datei in getrennten Paketen
+    ankommen. Deshalb geht beides zusammen hinaus."""
+
+    def __init__(self, source, name):
+        self.source, self.boundary = source, secrets.token_hex(16)
+        self.head = (f'--{self.boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+                     "Content-Type: application/octet-stream\r\n\r\n").encode()
+        self.tail = f"\r\n--{self.boundary}--\r\n".encode()
+        self.length = len(self.head) + os.path.getsize(source) + len(self.tail)
+
+    def __iter__(self):
+        with open(self.source, "rb") as f:
+            chunk = self.head + f.read(65536)
+            while data := f.read(65536):
+                yield chunk
+                chunk = data
+            yield chunk + self.tail
+
+
 def upload(area, folder, source, name):
-    with open(source, "rb") as f:
-        r = request("POST", "/api/fileUpload", params={"special": area, "path": "/" + folder},
-                    files={"file": (name, f, "application/octet-stream")}, timeout=120)
+    form = _Form(source, name)
+    r = request("POST", "/api/fileUpload", params={"special": area, "path": "/" + folder}, content=form, timeout=120,
+                headers={"Content-Type": f"multipart/form-data; boundary={form.boundary}", "Content-Length": str(form.length), "Connection": "close"})
     if r.status_code != 200:
         raise TCError(f"Hochladen zu TeddyCloud fehlgeschlagen (HTTP {r.status_code}){_reason(r)}")
 
@@ -345,6 +366,22 @@ def boxes():
 def box_setting(box_id, key):
     """Einstellung einer Box (Overlay = Box-ID, z. B. toniebox.max_vol_spk)."""
     return _call("GET", f"/api/settings/get/{key}", params={"overlay": box_id}).text.strip()
+
+
+def setting(key):
+    """Allgemeine Einstellung von TeddyCloud."""
+    return _call("GET", f"/api/settings/get/{key}").text.strip()
+
+
+def set_setting(key, value):
+    """Bis 0.7.1 kann TeddyCloud beim schnellen Umschalten noch einmal die alte Datei einlesen. Deshalb nach dem Speichern nachsehen."""
+    for _ in range(3):
+        _call("POST", f"/api/settings/set/{key}", content=str(value).encode(), idempotent=True)
+        save_settings()
+        time.sleep(0.3)
+        if setting(key) == str(value):
+            return
+    raise TCError(f"Einstellung {key} nicht übernommen.")
 
 
 def set_box_setting(box_id, key, value):

@@ -620,7 +620,7 @@ function welcomeCard() {
       step(3, false, t("stepFigure"), t("stepFigureText"),
         btn("plus", t("add"), openLearn, "btn small-btn" + (d.ok && d.songs ? " primary" : "")))),
       d.pin_set ? "" : h("p", { class: "muted small" }, icon("lock", "sm"), " ", t("pinAdvice"), " ",
-        h("a", { href: "#einstellungen/pin" }, t("pin"))));
+        h("a", { href: "#einstellungen/pin" }, t("pin"))), atDesk() ? btn("qr-code", t("openOnPhone"), openQr, "btn small-btn") : "");
   };
   load();
   return card;
@@ -682,7 +682,7 @@ function navRow(ic, label, value, href, onclick) {
 
 function tagRow(x, archived, reload) {
   return h("li", { class: "row" }, thumb(x.picture, "circle"),
-    h("div", { class: "main" }, h("div", { class: "t" }, x.title || "…" + x.uid.slice(-4)), h("div", { class: "s" }, t(x.kind))),
+    h("div", { class: "main" }, h("div", { class: "t" }, x.title || "…" + x.uid.slice(-4)), h("div", { class: "s" }, dot(t(x.kind), x.playable || x.kind === "unbekannt" || archived ? "" : t("notStored")))),
     x.playable && !archived ? h("button", { class: "row-btn", "aria-label": t("chTitle"), onclick: () => openChapters(x.ruid, x.title, x.picture) }, icon("list-music")) : "",
     x.playable && !archived ? h("button", { class: "row-btn", "aria-label": t("playTonie"), onclick: () => playTag(x.ruid, x.title) }, icon("play")) : "",
     archived
@@ -694,7 +694,9 @@ async function viewFigures() {
   setHeader(t("othersTitle"), "#tonies");
   const { tags } = await api("/api/tags");
   const list = tags.filter((x) => (x.kind === "original" || x.kind === "kreativ") && !x.archived);
-  show("figuren", h("ul", { class: "list card" }, ...list.map((x) => tagRow(x, false, viewFigures))),
+  const missing = list.filter((x) => !x.playable).length;
+  show("figuren", list.length ? h("p", { class: "muted small" }, icon(missing ? "info" : "circle-check", "sm"), " ",
+    missing ? t("storedSome", { n: list.length - missing, m: list.length }) : t("storedAll")) : "", h("ul", { class: "list card" }, ...list.map((x) => tagRow(x, false, viewFigures))),
     list.length ? "" : h("p", { class: "empty" }, t("nothing")));
 }
 
@@ -1207,8 +1209,8 @@ async function viewLibrary(params) {
       h("button", { class: "btn primary", type: "submit", "aria-label": t("importStart") }, icon("download")));
   })() : "";
   const upload = h("div", { class: "card compact-card" }, kindSeg, multiRow, storyName,
-    h("div", { class: src.available ? "btns" : "btns one" },
-      h("label", { class: "btn primary" }, icon("upload"), t("upload"), input),
+    h("div", { class: "btns" },
+      h("label", { class: "btn primary" }, icon("upload"), t("upload"), input), btn("mic", t("record"), () => openRecorder(progress)),
       src.available ? btn("package", t("fromTonies"), openSources) : ""),
     linkRow, progress);
   const newArea = renderNewArea(imp.jobs || [], S.media.filter((m) => m.is_new));
@@ -1439,6 +1441,63 @@ function openGroup(g) {
         closeSheet(); viewLibrary();
       }, "btn primary")),
     btn("trash-2", t("del"), () => deleteMedia(g.parts, g.album), "btn danger block"));
+}
+
+/* Selbst aufnehmen: vorlesen, singen, Grüße von Oma. Das Mikrofon gibt der Browser nur bei sicherer Verbindung frei. */
+async function openRecorder(progress) {
+  const body = h("div", { class: "center" });
+  const mic = window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia;
+  let stream, rec, timer, lock, src;
+  const release = () => {
+    clearInterval(timer);
+    if (rec && rec.state !== "inactive") { rec.onstop = null; rec.stop(); }
+    if (stream) stream.getTracks().forEach((x) => x.stop());
+    if (lock) lock.release().catch(() => {});
+    if (src) URL.revokeObjectURL(src);
+    stream = rec = lock = src = null;
+  };
+  const ready = () => {
+    release();
+    body.replaceChildren(h("p", { class: "muted" }, t("recordText")), h("button", { class: "rec-btn", "aria-label": t("record"), onclick: start }, icon("mic", "xl")));
+  };
+  const start = async () => {
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { toast(t("recordDenied"), { err: true }); return; }
+    if ($("#sheet").hidden || !body.isConnected) { release(); return; }
+    if (navigator.wakeLock) navigator.wakeLock.request("screen").then((l) => { stream ? (lock = l) : l.release(); }, () => {});   // Bildschirm an lassen
+    const parts = [], began = Date.now(), time = h("p", { class: "big rec-time", role: "timer" }, "0:00");
+    rec = new MediaRecorder(stream, { audioBitsPerSecond: 128000 });
+    rec.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
+    rec.onstop = () => { const type = (rec && rec.mimeType) || "audio/webm"; release(); done(new Blob(parts, { type })); };
+    rec.start(1000);
+    timer = setInterval(() => (time.textContent = fmt((Date.now() - began) / 1000)), 500);
+    const stop = h("button", { class: "rec-btn on", "aria-label": t("recordStop"), onclick: () => rec && rec.stop() }, icon("square", "xl"));
+    body.replaceChildren(time, stop);
+    stop.focus();
+  };
+  const done = (blob) => {
+    src = URL.createObjectURL(blob);
+    const now = new Date();
+    const name = h("input", { type: "text", maxlength: 100, value: `${t("recording")} ${now.toLocaleDateString()} ${now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` });
+    body.replaceChildren(h("audio", { controls: true, src, class: "rec-play" }), h("label", { class: "field" }, t("name"), name),
+      h("div", { class: "btns" }, btn("rotate-ccw", t("recordAgain"), ready), btn("check", t("save"), async () => {
+        const ext = blob.type.includes("mp4") ? ".m4a" : blob.type.includes("ogg") ? ".ogg" : ".webm";
+        const file = new File([blob], (name.value.trim() || t("recording")).replace(/[\\/:]+/g, "-") + ext, { type: blob.type });
+        S.sheetClose = null; closeSheet(); release();
+        await doUpload([file], progress);
+      }, "btn primary")));
+  };
+  openSheet(t("record"), body);
+  S.sheetClose = release;
+  if (mic) ready();
+  else body.replaceChildren(h("p", {}, t("recordNeedsHttps")), btn("lock", t("https"), () => { closeSheet(); location.hash = "#einstellungen/https"; }, "btn primary block"));
+}
+
+/* Am Computer: Adresse als QR-Code, um die App auf dem Handy zu öffnen */
+const atDesk = () => matchMedia("(hover: hover) and (pointer: fine)").matches;
+function openQr() {
+  const local = /^(localhost|127\.|\[::1\])/.test(location.host);
+  openSheet(t("openOnPhone"), local ? h("p", {}, t("openOnPhoneLocal")) : h("div", { class: "center" },
+    h("img", { src: "/qr.svg", alt: location.origin, class: "qr" }), h("p", { class: "muted small" }, t("openOnPhoneText"))));
 }
 
 async function doUpload(files, progress, album) {
@@ -1787,7 +1846,10 @@ async function viewUpdates() {
         chk.newer ? h("div", { class: "s" }, h("a", { href: chk.url, target: "_blank", rel: "noopener" }, t("updateAvail", { x: chk.latest }))) : ""),
       line("hard-drive", "TeddyCloud", u.tc_version, u.teddycloud)),
     can.possible && chk.newer ? h("div", { class: "card" }, h("p", {}, t("updAppText")), updateButton(chk.latest)) : "",
-    can.possible ? h("p", { class: "muted small center" }, chk.newer ? "" : t("upd_current")) : h("div", { class: "card" },
+    can.possible ? h("div", { class: "card" }, chk.newer ? "" : h("p", {}, icon("circle-check", "sm"), " ", t("upd_current")),
+      h("label", { class: "toggle compact" }, h("span", {}, icon("moon"), t("updNightly")), h("input", { type: "checkbox", checked: can.auto,
+        onchange: (e) => api("/api/settings/auto-update", { method: "POST", json: { on: e.target.checked } }).then(() => toast(t("saved"))) })),
+      h("p", { class: "muted small" }, t("updNightlyText"))) : h("div", { class: "card" },
       h("p", {}, icon(auto.teddy_manager ? "circle-check" : "circle", "sm"), " ",
         auto.teddy_manager ? t("updAutoOn", { d: auto.day || 1, h: auto.hour ?? 4 }) + (auto.teddycloud ? "" : " " + t("updOnlyTm")) : t("updAutoOff")),
       h("p", { class: "muted small" }, u.source === "github" ? t("updFromGithub") : t("updLocal")),
@@ -1826,7 +1888,13 @@ async function viewTeddyCloud(st, untested) {
     }), navRow("refresh-cw", t("checkAgain"), "", null, () => runChecks(true)));
   };
   runChecks();
-  show("einstellungen", status, checks,
+  const cloud = h("div", {});
+  if (st.teddycloud) api("/api/teddycloud/cloud", { quiet: true }).then(({ on }) => cloud.append(h("div", { class: "card" },
+    h("label", { class: "toggle compact" }, h("span", {}, icon("cloud"), t("toniesCloud")), h("input", { type: "checkbox", checked: on, onchange: async (e) => {
+      const box = e.target;
+      try { await api("/api/teddycloud/cloud", { method: "POST", json: { on: box.checked } }); toast(t("saved")); } catch (err) { box.checked = !box.checked; }
+    } })), h("p", { class: "muted small" }, t("toniesCloudText")))), () => {});
+  show("einstellungen", status, checks, cloud,
     h("ul", { class: "list card nav-list" },
       navRow("refresh-cw", t("syncAll"), "", null, async () => { await api("/api/sync", { method: "POST" }); toast(t("syncing")); }),
       navRow("download", t("adopt"), "", null, openAdopt),
@@ -1876,6 +1944,7 @@ async function viewSettings(sub) {
       navRow("tags", t("categories"), "", "#einstellungen/kategorien"),
       navRow("download", t("importTitle"), imp.enabled ? t("importOn") : t("importOff"), "#einstellungen/import"),
       navRow("smile", t("kidsOpen"), "", "#kinder"),
+      atDesk() ? navRow("qr-code", t("openOnPhone"), "", null, openQr) : "",
       offOk() ? navRow("smartphone", t("offTitle"), String(Object.keys(offIndex()).length || ""), "#einstellungen/handy") : ""),
     h("ul", { class: "list card nav-list" },
       navRow(st.teddycloud && !untested ? "circle-check" : "triangle-alert", "TeddyCloud", st.teddycloud ? st.tc_version : t("offline"), "#einstellungen/teddycloud"),
@@ -1902,6 +1971,7 @@ async function viewBoxes() {
     name.addEventListener("change", () => set(b.id, { name: name.value }));
     return h("details", { class: "card fold", open: list.length === 1 || i === 0 },
       h("summary", {}, icon("box"), h("span", { class: "grow" }, b.name), icon("chevron-down", "muted fold-ic")),
+      b.seen || b.last ? h("p", { class: "muted small" }, dot(b.seen ? t("boxSeen", { x: relTime(b.seen) }) : "", b.last ? t("boxLast", { x: b.last.name }) : "")) : "",
       h("label", { class: "field" }, t("name"), name),
       b.evening.on ? h("h3", {}, t("dayValues")) : "",
       h("div", { class: "lbl" }, icon("speaker"), t("volSpk")), segChoice(vol, b.vol_spk, (v) => set(b.id, { vol_spk: v })),
@@ -2282,11 +2352,14 @@ async function pollPlaced() {
 
 async function viewHistory() {
   setHeader(t("history"), "#einstellungen");
-  const { events } = await api("/api/events?limit=60");
-  show("einstellungen", h("ul", { class: "list card compact-card" }, ...events.map((e) => h("li", { class: "row clickable",
-    onclick: () => (e.tonie_id ? (location.hash = `#tonie/${e.tonie_id}`) : null) },
+  const { events, top } = await api("/api/events?limit=60");
+  const boxes = new Set(events.map((e) => e.box).filter(Boolean)).size;
+  const row = (e, text) => h("li", { class: "row clickable", onclick: () => (e.tonie_id ? (location.hash = `#tonie/${e.tonie_id}`) : null) },
     h("div", { class: "thumb round", style: { background: `${e.hex || "var(--line)"} ${e.image ? `url("${e.image}") center/cover` : ""}` } }),
-    h("div", { class: "main" }, h("div", { class: "t" }, e.name), h("div", { class: "s" }, dot(relTime(e.ts), t(e.type === "custom" ? "customShort" : e.type)))))),
+    h("div", { class: "main" }, h("div", { class: "t" }, e.name), h("div", { class: "s" }, text)));
+  show("einstellungen", top.length > 2 ? h("div", { class: "card compact-card" }, h("h3", { class: "first" }, t("favourites")),
+    h("ul", { class: "list" }, ...top.map((e) => row(e, t("timesPlaced", { n: e.count }))))) : "",
+  h("ul", { class: "list card compact-card" }, ...events.map((e) => row(e, dot(relTime(e.ts), t(e.type === "custom" ? "customShort" : e.type), boxes > 1 ? e.box : ""))),
     events.length ? "" : h("p", { class: "empty" }, t("noHistory"))));
 }
 

@@ -1,4 +1,7 @@
-"""„Zuletzt aufgelegt“: aus TeddyClouds Live-Ereignissen (neuere Versionen) und/oder TeddyClouds Log (über den Dienst helper.py).
+"""„Zuletzt aufgelegt“: von TeddyCloud erfragt, dazu aus ihren Live-Ereignissen (neuere Versionen) und ihrem Log (über den Dienst helper.py).
+
+Erfragt: TeddyCloud merkt sich zu jeder Box die letzte Figur. Das geht mit jeder Version und ohne Zugriff auf Docker, zeigt aber nicht,
+wenn dieselbe Figur noch einmal aufgelegt wird.
 
 Live-Ereignisse: TagRequested (von jeder Box, sobald TeddyCloud es kann) und TagValid/TagInvalid (Boxen mit RTNL).
 
@@ -6,7 +9,7 @@ Log: Ohne RTNL meldet die Box das Auflegen einer Figur nicht direkt. Sie schickt
 „claim“ (bzw. bei neuem Inhalt eine Inhaltsanfrage) an TeddyCloud – diese Zeilen werten wir aus:
   >> client claim requested rUID <ruid>
   >> client requested content for rUID <ruid>
-Eine Zuordnung zur einzelnen Box steht nicht im Log.
+Welche Box es war, steht nicht im Log. Dafür verrät es, welchen Stand eine Box gespeichert hat (box_state).
 """
 import logging
 import re
@@ -25,6 +28,9 @@ LINE = re.compile(r"^(\S+)\s.*?(claim requested rUID|requested content for rUID)
 FRESH = re.compile(r"^(\S+)\s.*process_freshness_check\|\s+uid: (E0[0-9A-F]{14}), .*?audioid: ([0-9A-F]{8})")
 _state = {"ok": None, "error": ""}
 _live = {"on": False, "tags": False}      # verbunden / schon eine Figur gemeldet bekommen
+_asked = {"names": {}, "ts": 0.0, "last": {}, "ok": False}
+ASK_S, ASK_IDLE_S = 3, 30       # solange jemand die App offen hat / sonst
+_looked = 0.0
 
 
 def _frames(raw):
@@ -71,7 +77,7 @@ def store_cache(rows):
 def box_state(t):
     """Hat die Box den aktuellen Stand eines Custom-Tonies? -> current | old | pending | None
     TeddyCloud vergibt Audio-IDs als Zeit - 0x50000000; die Box meldet sie mit dem Versatz zurück."""
-    if not enabled() or t["mode"] != "playlist" or not t["built_audio_id"]:
+    if not config.TC_LOG_URL or t["mode"] != "playlist" or not t["built_audio_id"]:
         return None
     expected = (int(t["built_audio_id"]) + 0x50000000) & 0xFFFFFFFF
     built_at = t["built_at"] or ((t["hint_until"] or 0) - 900)
@@ -85,14 +91,17 @@ def box_state(t):
     return "pending"
 
 
-def store(events):
+def store(events, box=None):
     added = 0
     for ts, ruid, kind in sorted(events):
-        last = db.q1("SELECT ts FROM tag_events WHERE ruid=? ORDER BY ts DESC LIMIT 1", (ruid,))
+        last = db.q1("SELECT id, ts, box FROM tag_events WHERE ruid=? ORDER BY ts DESC LIMIT 1", (ruid,))
         if last and ts - last["ts"] < 20:   # claim + content desselben Auflegens zusammenfassen
+            if box and not last["box"] and abs(ts - last["ts"]) < 60:
+                with db.tx() as c:
+                    c.execute("UPDATE tag_events SET box=? WHERE id=?", (box, last["id"]))
             continue
         with db.tx() as c:
-            c.execute("INSERT INTO tag_events(ruid, ts, kind) VALUES(?,?,?)", (ruid, ts, kind))
+            c.execute("INSERT INTO tag_events(ruid, ts, kind, box) VALUES(?,?,?,?)", (ruid, ts, kind, box))
         added += 1
     return added
 
@@ -114,9 +123,59 @@ def loop():
             _state.update(ok=False, error=str(e)[:200])
             time.sleep(27)
         time.sleep(3)
-        if int(time.time()) % 3600 < 4:   # Verlauf auf 90 Tage begrenzen
-            with db.tx() as c:
-                c.execute("DELETE FROM tag_events WHERE ts < ?", (time.time() - 90 * 86400,))
+
+
+def looked():
+    """Jemand hat die App offen: häufiger nachfragen."""
+    global _looked
+    _looked = time.time()
+
+
+def ask():
+    """Letzte Figur jeder Box erfragen."""
+    from . import tc
+    now = time.time()
+    if now - _asked["ts"] > 60:
+        _asked.update(ts=now, names={b["ID"]: b.get("boxName") or b["ID"] for b in tc.boxes() if b.get("ID")})
+    for box in _asked["names"]:
+        ruid = tc.box_setting(box, "internal.last_ruid").lower()
+        if not re.fullmatch(r"[0-9a-f]{16}", ruid) or ruid == "f" * 16 or _asked["last"].get(box) == ruid:
+            continue
+        ts = tc.box_setting(box, "internal.last_ruid_time")
+        store([(min(int(ts), now) if ts.isdigit() and int(ts) > 0 else now, ruid, "claim")], box)
+        _asked["last"][box] = ruid
+    _asked["ok"] = bool(_asked["names"])
+
+
+def ask_loop():
+    from . import tc
+    while True:
+        try:
+            if tc.STATE["ok"] and not tc.STATE["auth"]:
+                ask()
+        except Exception as e:      # TeddyCloud gerade weg oder anders als bekannt: Das meldet schon die Überwachung
+            log.debug("Letzte Figur nicht erfragt: %s", e)
+        waited = 0
+        while waited < ASK_IDLE_S and time.time() - _looked > 15:
+            time.sleep(1)
+            waited += 1
+        time.sleep(ASK_S)
+
+
+def box_name(box):
+    return db.get_setting(f"box_name_{box}") or _asked["names"].get(box) if box else None
+
+
+def favourites(days=30, limit=5):
+    """Am häufigsten aufgelegt: [(ruid, wie oft)]"""
+    return [(r["ruid"], r["n"]) for r in db.q("""SELECT ruid, COUNT(*) n FROM tag_events WHERE ts>? GROUP BY ruid HAVING n>1
+                                                 ORDER BY n DESC, MAX(ts) DESC LIMIT ?""", (time.time() - days * 86400, limit))]
+
+
+def prune():
+    """Verlauf auf 90 Tage begrenzen."""
+    with db.tx() as c:
+        c.execute("DELETE FROM tag_events WHERE ts < ?", (time.time() - 90 * 86400,))
 
 
 def _ruid(value):
@@ -147,14 +206,16 @@ def listen():
 
 
 def enabled():
-    return bool(config.TC_LOG_URL) or _live["tags"]
+    return bool(config.TC_LOG_URL) or _live["tags"] or _asked["ok"]
 
 
 def status():
-    return {"enabled": enabled(), **_state, "live": _live["on"], **({"ok": True, "error": ""} if _live["tags"] and _live["on"] else {})}
+    works = _asked["ok"] or (_live["tags"] and _live["on"])
+    return {"enabled": enabled(), **_state, "live": _live["on"], **({"ok": True, "error": ""} if works else {})}
 
 
 def start():
     if config.TC_LOG_URL:
         threading.Thread(target=loop, daemon=True, name="boxlog").start()
+    threading.Thread(target=ask_loop, daemon=True, name="tc-boxes").start()
     threading.Thread(target=listen, daemon=True, name="tc-events").start()

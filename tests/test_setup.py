@@ -14,7 +14,7 @@ def cloud(monkeypatch):
     monkeypatch.setitem(tc.STATE, "version", "v0.7.1")
     monkeypatch.setattr(tc, "ping", lambda: True)
     monkeypatch.setattr(tc, "tonies_json", lambda: b"[]")
-    monkeypatch.setattr(tc, "file_index", lambda p, area="library": [{"name": n, "size": 1} for n in os.listdir(config.LIB_DIR + p)])
+    monkeypatch.setattr(tc, "file_index", lambda p, area="library": [{"name": n, "size": 1, "isDir": os.path.isdir(os.path.join(config.LIB_DIR + p, n))} for n in os.listdir(config.LIB_DIR + p)])
     monkeypatch.setitem(transfer.STATE, "library", None)
     monkeypatch.setattr(selftest, "encode_ok", lambda: True)
     monkeypatch.setattr(setup, "_pictures", lambda: (True, ""))
@@ -39,7 +39,7 @@ def test_folder_that_is_not_shared(cloud, monkeypatch):
     def missing(*a):
         raise tc.TCError("HTTP 404")
     monkeypatch.setattr(tc, "file_index", missing)
-    assert result()["library"] and transfer.STATE["library"] is False
+    assert result()["library"] is False                     # Die Bibliothek selbst gibt es immer
 
 
 def test_teddycloud_away(cloud, monkeypatch):

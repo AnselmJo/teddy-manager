@@ -16,6 +16,7 @@ from app import media, taf, tc
 class FakeTeddyCloud:
     def __init__(self, library, images):
         self.library, self.images = library, images
+        self.asked_wrongly = []
         self.tags, self.custom, self.settings, self.writes = {}, {}, {"internal.version.id": "v0.7.1"}, []
         self.mode = "ok"        # ok | encoder (fileEncode scheitert) | changed (andere Antworten als bekannt)
         self.app = FastAPI()
@@ -102,7 +103,8 @@ class FakeTeddyCloud:
         def files(path: str = "/", special: str = "library"):
             folder, out = os.path.join(root(special), path.strip("/")), []
             if not os.path.isdir(folder):
-                return HTMLResponse("<!doctype html>", 404)
+                self.asked_wrongly.append(path)         # die echte trennt hier die Verbindung, ohne zu antworten
+                return PlainTextResponse("", 500)
             for e in os.scandir(folder):
                 f = {"name": e.name, "date": int(e.stat().st_mtime), "size": e.stat().st_size, "isDir": e.is_dir()}
                 if e.name.endswith(".taf") and media.taf_ok(e.path):
