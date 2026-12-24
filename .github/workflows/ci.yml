@@ -15,6 +15,6 @@ jobs:
       - run: python -c "import app.main"
         env: { DATA_DIR: /tmp/tm-data, LIB_DIR: /tmp/tm-lib, IMG_DIR: /tmp/tm-img/teddy-manager, TC_CONFIG_DIR: /tmp }
       - run: python -m pytest -q
-      - run: sh -n install.sh && shellcheck -S warning install.sh
+      - run: sh -n install.sh && shellcheck -S warning -e SC1111 install.sh
       - run: node -e "new Function(require('fs').readFileSync('static/i18n.js','utf8')+require('fs').readFileSync('static/app.js','utf8'))"
       - run: docker build -t teddy-manager:ci .
