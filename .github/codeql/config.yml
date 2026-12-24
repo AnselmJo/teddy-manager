@@ -1,0 +1,2 @@
+# Test code opens files and addresses on purpose
+paths-ignore: [tests, static/vendor]
