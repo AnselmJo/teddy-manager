@@ -11,21 +11,23 @@ What comes next, most important first. No dates, this is a hobby project. Vote w
 - [x] Status page and notifications
 - [x] Take over existing figures
 - [x] French, Spanish, Dutch
+- [x] Works with nothing but TeddyCloud's address, templates for Home Assistant, Unraid, CasaOS and Portainer
+- [x] Last placed figure per box without access to Docker, favourites
+- [x] Record your own voice
 
 ## Next
 
-1. **Last placed without Docker.** As soon as TeddyCloud reports placed figures itself
-   ([teddycloud#634](https://github.com/toniebox-reverse-engineering/teddycloud/pull/634)), nothing has to read its log any more. Teddy
-   Manager already listens; for that, TeddyCloud needs a release with this change.
+1. **Feedback on the templates.** They follow the official formats but need somebody with a real Unraid, CasaOS or Home Assistant.
+   After that: into the app stores of Unraid and CasaOS.
 2. **Native speakers for the translations**, and more languages.
-3. **Templates** for Unraid, CasaOS and Portainer, and a Home Assistant add-on.
+3. **Last placed at once.** Teddy Manager asks TeddyCloud every few seconds. As soon as TeddyCloud reports placed figures itself
+   ([teddycloud#634](https://github.com/toniebox-reverse-engineering/teddycloud/pull/634)), it shows them immediately.
 4. **A test on real phones with screen readers**, larger text sizes.
 
 ## Later
 
 - A PIN per device, or signing in through TeddyCloud
 - Toniebox 2, as soon as TeddyCloud supports it
-- Statistics: what is listened to most
 
 ## Growing closer to TeddyCloud
 

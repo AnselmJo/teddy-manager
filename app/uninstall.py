@@ -55,6 +55,10 @@ def main(argv):
     except tc.TCError as e:
         failed += 1
         print("FAILED box settings:", e)
+    if files and not failed and not (transfer.shared("library") and transfer.shared("custom_img")):     # vor unseren Ordnern: legt sie sonst wieder an
+        do("delete what was uploaded to TeddyCloud")
+        if not dry:
+            transfer.remove_all()
     folders = [os.path.join(config.PLUGIN_DIR, "teddy-manager")] + ([config.TM_DIR, config.IMG_DIR] if files and not failed else [])
     for path in folders:
         # nur eigene Ordner, nie die Library oder TeddyClouds Bilderordner selbst
@@ -62,10 +66,6 @@ def main(argv):
             do(f"delete {path}")
             if not dry:
                 shutil.rmtree(path, ignore_errors=True)
-    if files and not failed and not (transfer.shared("library") and transfer.shared("custom_img")):
-        do("delete what was uploaded to TeddyCloud")
-        if not dry:
-            transfer.remove_all()
     if files and failed:
         print("Songs and pictures are kept because not everything could be restored.")
     return 1 if failed else 0

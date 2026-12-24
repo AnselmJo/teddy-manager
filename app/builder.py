@@ -299,7 +299,10 @@ def reconcile(tid, force=False):
     info = tc.tag_info(ruid)
     in_sync = info.get("source", "") == source and (info.get("tonieInfo") or {}).get("model") == model
     if transfer.STATE["custom_img"] is not True or apply_key != t["applied_key"]:
-        transfer.deliver("custom_img", os.path.basename(entry["pic"]))
+        try:
+            transfer.deliver("custom_img", os.path.basename(entry["pic"]))
+        except (tc.TCError, OSError) as e:      # ohne Bild spielt der Tonie trotzdem
+            log.warning("%s: Bild nicht hochgeladen: %s", t["uid"], e)
     if force or apply_key != t["applied_key"] or not in_sync:
         live = d["kind"] == "radio"
         tc.content_set(ruid, source=source, tonie_model=model, live=live, nocloud=True)

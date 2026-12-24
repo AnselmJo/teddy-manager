@@ -896,7 +896,7 @@ function renderTonie() {
     act("refresh-cw", t("rebuild"), rebuild),
     act(x.archived ? "archive-restore" : "archive", x.archived ? t("unarchive") : t("archive"), async () => {
       await patchTonie({ archived: !x.archived }, false);
-      toast(x.archived ? t("unarchive") : t("archived"));
+      toast(x.archived ? t("saved") : t("archived"));
       location.hash = "#tonies";
     }),
     act("trash-2", t("del"), deleteTonie, { danger: true }),
@@ -1104,8 +1104,8 @@ function pickTonie(title, list, onPick) {
     h("div", { class: "main" }, h("div", { class: "t" }, o.name), h("div", { class: "s" }, o.mode === "radio" ? t("radio") : `${o.chapters} ${t("tracks")}`))))));
 }
 async function shuffle() { S.cur = await api(`/api/tonies/${S.cur.id}/shuffle`, { method: "POST" }); renderTonie(); toast(t("shuffled")); }
-async function swap(o) { S.cur = await api(`/api/tonies/${S.cur.id}/swap`, { method: "POST", json: { other_id: o.id } }); renderTonie(); toast(`${t("swap")}: ${o.name}`); }
-async function copyTo(o) { await api(`/api/tonies/${S.cur.id}/copy`, { method: "POST", json: { target_id: o.id } }); toast(`${t("copy")}: ${o.name}`); }
+async function swap(o) { S.cur = await api(`/api/tonies/${S.cur.id}/swap`, { method: "POST", json: { other_id: o.id } }); renderTonie(); toast(t("saved")); }
+async function copyTo(o) { await api(`/api/tonies/${S.cur.id}/copy`, { method: "POST", json: { target_id: o.id } }); toast(`${t("saved")}: ${o.name}`); }
 async function rebuild() { S.cur = await api(`/api/tonies/${S.cur.id}/rebuild`, { method: "POST" }); renderStatus(); }
 async function deleteTonie() {
   const x = S.cur;

@@ -7,7 +7,9 @@ Traveltonie-Münzen) über TeddyCloud mit Liedern, Geschichten und Radiosendern 
 
 ## Installation
 
-Voraussetzung ist eine laufende TeddyCloud (ab 0.7.0) in Docker. Auf diesem Gerät:
+Voraussetzung ist eine laufende TeddyCloud (ab 0.7.0).
+
+**TeddyCloud läuft in Docker auf diesem Gerät** (empfohlen):
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/AnselmJo/teddy-manager/main/install.sh
@@ -17,6 +19,14 @@ sh install.sh
 Das Skript fragt Docker, welche Ordner, Volumes und welches Netz deine TeddyCloud benutzt, zeigt sie an, schreibt nach deinem OK
 `teddy-manager/docker-compose.yml` und startet. TeddyCloud bekommt nur einen Menüeintrag „Teddy Manager“ (ein kleines Plugin). Danach `http://<server>:8090/` am Handy öffnen:
 Die Startseite prüft die Verbindung und führt zum ersten Tonie.
+
+**Überall sonst**, auch auf einem anderen Gerät, genügt TeddyClouds Adresse:
+
+```bash
+docker run -d --name teddy-manager -p 8090:8000 -p 8490:8443 -v teddy-manager:/data --restart unless-stopped ghcr.io/anselmjo/teddy-manager
+```
+
+Für **[Home Assistant, Unraid, CasaOS, Portainer und andere](deploy/README.md)** gibt es Vorlagen (Anleitung englisch).
 
 **Aktualisieren:** in der App unter *Einstellungen → Updates*, oder im Ordner `teddy-manager` mit `docker compose pull && docker compose up -d`.
 
@@ -53,7 +63,7 @@ keine fremde Webseite über deinen Browser auf das Heimnetz zugreifen.
 | TeddyClouds Daten, über deren API | Quelle, Titel und Bild der Figuren, die **du** einrichtest, Einträge `tm-…` in `tonies.custom.json`, Lautstärke und Licht je Box, wenn du sie änderst | `uninstall.sh` stellt den Stand davor her |
 | Das Gerät selbst | nichts. Nur mit `scripts/autoupdate.sh on`: zwei Zeilen in deiner Crontab | `scripts/autoupdate.sh off` oder `uninstall.sh` |
 
-Original-Tonies, Zertifikate und TeddyClouds eigene Einstellungen werden nie geändert. Jede Änderung an einer Figur steht unter
+Original-Tonies und Zertifikate werden nie geändert, von TeddyClouds eigenen Einstellungen nur die Tonies-Cloud, wenn du sie umschaltest. Jede Änderung an einer Figur steht unter
 *Einstellungen → Zustand → Änderungen in TeddyCloud*. Ohne den Container läuft nichts: Ist er gestoppt, ändert sich auch nichts mehr.
 
 ## Begriffe
@@ -88,9 +98,13 @@ in seiner Farbe (auch in TeddyCloud).
   auflegen“ oder „Noch nicht auf der Box“. Grundlage ist die Meldung der Box beim Aufwachen (welche Audio-ID sie je
   Figur gespeichert hat) bzw. ihr Download nach dem Bauen.
 - **Zuletzt aufgelegt:** Legt jemand eine Figur auf eine Box, erscheint oben „Gerade aufgelegt“ mit „Öffnen“
-  (unbekannte Figuren: „Einrichten“). Einstellungen → Verlauf zeigt die letzten Aufleg-Ereignisse. Gelesen wird
-  TeddyClouds Log über den kleinen Dienst `teddy-manager-logs`, der nichts anderes herausgibt; eine Zuordnung zur
-  einzelnen Box gibt das Log nicht her.
+  (unbekannte Figuren: „Einrichten“). Einstellungen → Verlauf zeigt, was wann auf welcher Box lag, und die Lieblinge der
+  letzten 30 Tage. Der Teddy Manager fragt dazu TeddyCloud nach der letzten Figur jeder Box. Wird dieselbe Figur gleich noch einmal
+  aufgelegt, sieht man das nur mit dem kleinen Dienst `teddy-manager-logs`, der TeddyClouds Log liest und nichts anderes herausgibt.
+- **Aufnehmen** (Bibliothek): selbst vorlesen, singen oder grüßen. Der Browser gibt das Mikrofon nur über die sichere Verbindung frei.
+- **Original & Kreativ** zeigt, welche Original-Tonies auf deinem Server gesichert sind und damit auch ohne Internet spielen. Die
+  anderen einmal auf die Box stellen, während die Tonies-Cloud an ist (Einstellungen → TeddyCloud).
+- **Auf dem Handy öffnen** (am Computer, Einstellungen): QR-Code mit der Adresse.
 - **Kinderansicht** (Einstellungen → Kinderansicht öffnen): große Kacheln und ein großer Player mit Kapitel-Tasten,
   im Vollbild, wo der Browser es erlaubt; die Zurück-Taste bleibt in der Ansicht. Verlassen: Knopf „Halten zum Beenden“ oben rechts gedrückt halten, bis er rot ist – danach PIN, falls gesetzt.
 - **Kategorien** (eigene, je mit Stichwörtern): Lieder werden automatisch eingeordnet –
@@ -447,10 +461,10 @@ dieselbe TAF, speichert der Teddy Manager seinen Eintrag ohne audio_id/hash (Ver
 |---|---|
 | Irgendetwas klemmt | *Einstellungen → Zustand* sagt, was; von dort auch der Fehlerbericht für ein Issue |
 | App nicht erreichbar | `docker ps` – läuft `teddy-manager`? `docker logs teddy-manager` |
-| ⚠️ „TeddyCloud nicht erreichbar“ | TeddyCloud-Container prüfen; die App versucht es jede Minute erneut |
+| „TeddyCloud nicht erreichbar“ | TeddyCloud-Container prüfen; die App versucht es jede Minute erneut. Neue Adresse: *Einstellungen → TeddyCloud* |
 | Box spielt alten Inhalt | Tonie neu auflegen, sonst Box aus/an |
-| Neue Figur wird nicht erkannt | Box muss mit TeddyCloud verbunden sein; Figur 5 s liegen lassen. Sonst erscheint sie danach unter „👀 Schon gesehen“ |
-| „🧸 Aus Tonies“ ist leer | Eigenen Original-Tonie einmal auf die Box legen und komplett laden lassen |
+| Neue Figur wird nicht erkannt | Box muss mit TeddyCloud verbunden sein; Figur 5 s liegen lassen. Sonst erscheint sie danach unter „Schon von der Box gesehen“ |
+| „Aus Tonies“ fehlt oder ist leer | Eigenen Original-Tonie einmal auf die Box legen und komplett laden lassen |
 | Tonie-Bilder/Cover laden nicht | Dafür ist Internet nötig (Bilder liegen im Tonies-CDN); gewählte Bilder sind danach lokal |
 | HTTPS-Warnung am Handy | *Einstellungen → Sichere Verbindung* über `http://…:8090` öffnen und das Zertifikat installieren |
 | „Neue TeddyCloud-Version“ | Diese Version antwortet anders als bekannt; nach einem Update des Teddy Managers sehen. Alles auf den Figuren spielt weiter |

@@ -23,7 +23,14 @@ have triggered actions in Teddy Manager, up to installing software in its contai
 
 **New**
 
-- **Update from the app**, with an automatic way back if the new version doesn't start.
+- **TeddyCloud's address is enough.** If the folders aren't shared, Teddy Manager builds the tonies itself and uploads them through
+  TeddyCloud's interface. It finds TeddyCloud on its own or asks for the address. That makes it run on another machine, too, and there
+  are templates for Home Assistant, Unraid, CasaOS, Portainer and others ([deploy](deploy/README.md)).
+- **Record** stories, songs and greetings in the app.
+- **Which figure, on which box, without access to Docker**, and the favourites of the last 30 days.
+- See which **original tonies** are stored on your server, and switch the Tonies cloud on and off.
+- **Update from the app** or by itself at night, with an automatic way back if the new version doesn't start.
+- Open the app on your phone with a QR code.
 - **Works with new versions of TeddyCloud, or stops in time.** Teddy Manager checks after every update of TeddyCloud whether it still
   answers as expected and changes nothing if it doesn't. It has its own TAF encoder and uses it when TeddyCloud can't build a file.
 - **Undo for everything.** What a figure had before is recorded and comes back when you delete the tonie. `uninstall.sh` removes Teddy
@@ -35,8 +42,7 @@ have triggered actions in Teddy Manager, up to installing software in its contai
 - **Backup as one file**, with songs and encrypted if you like, and **restore in the app**. A damaged database repairs itself from the
   last good backup.
 - **Take over figures** that already have content in TeddyCloud.
-- French, Spanish and Dutch (translated by machine, corrections welcome).
-- “Last placed” comes directly from TeddyCloud where that is safe, without reading its log.
+- French, Spanish and Dutch (translated by machine and proofread, corrections welcome).
 - `install.sh` finds your TeddyCloud, its folders and its network by itself and sets Teddy Manager up next to it. It works with
   volumes, folders and containers started without compose.
 - The start page checks the connection, the shared folders and the encoder, says what is wrong and how to fix it, and leads to the

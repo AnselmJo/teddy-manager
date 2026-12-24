@@ -503,7 +503,7 @@ def updates_info():
     auto = read("autoupdate.json") or {}
     image = os.environ.get("IMAGE", "")
     return {"auto": auto, "teddy_manager": read("update-teddy-manager.json"), "teddycloud": read("update-teddycloud.json"),
-            "source": "github" if image.startswith("ghcr.io/") else "local" if "IMAGE" in os.environ else "docker", "by": config.UPDATES_BY, "image": image, "version": VERSION,
+            "source": "github" if image.split("/")[0] == "ghcr.io" else "local" if "IMAGE" in os.environ else "docker", "by": config.UPDATES_BY, "image": image, "version": VERSION,
             "tc_version": tc.STATE["version"]}
 
 

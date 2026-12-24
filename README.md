@@ -19,7 +19,9 @@ drop, tap “Load onto Tonie” – and put the figure on the box.
 
 ## Quick start
 
-You need a running TeddyCloud (0.7.0 or newer) in Docker. On that machine:
+You need a running TeddyCloud (0.7.0 or newer).
+
+**TeddyCloud runs in Docker on this machine** (recommended):
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/AnselmJo/teddy-manager/main/install.sh
@@ -29,6 +31,14 @@ sh install.sh
 The script asks Docker which folders, volumes and network your TeddyCloud uses, shows them, and after your OK writes
 `teddy-manager/docker-compose.yml` and starts it. TeddyCloud only gets a menu entry “Teddy Manager” (a small plugin). Then open `http://<server>:8090/` on your
 phone: the start page checks the connection and leads you to your first tonie.
+
+**Anywhere else**, even on another machine, TeddyCloud's address is enough:
+
+```bash
+docker run -d --name teddy-manager -p 8090:8000 -p 8490:8443 -v teddy-manager:/data --restart unless-stopped ghcr.io/anselmjo/teddy-manager
+```
+
+There are templates for **[Home Assistant, Unraid, CasaOS, Portainer and others](deploy/README.md)**, too.
 
 **Update:** *Settings → Updates* in the app, or `docker compose pull && docker compose up -d` in the `teddy-manager` folder.
 
@@ -61,6 +71,7 @@ lines in the file.
 - Internet radio, and podcasts that fill a tonie with the newest episodes by themselves.
 
 **Library**
+- **Record** a bedtime story or a hello from grandma right in the app (needs [HTTPS](#https)).
 - Upload Opus, MP3, M4A/M4B, FLAC, WAV and TAF, multi-part stories included. Trim with a waveform, find duplicates, see what is
   not used yet.
 - Your own categories, sorted by keywords, offline. Optional AI sorting: by copy and paste with any free chat, or with
@@ -76,12 +87,15 @@ lines in the file.
 - Installable as an app, light and dark mode, optional PIN. English, German, French, Spanish and Dutch.
 
 **Boxes and server**
-- Shows whether a box already has the current version of a tonie, and which figure was placed last (optional, reads TeddyCloud's log).
+- Shows which figure was placed last on which box, the favourites of the last 30 days, and whether a box already has the current
+  version of a tonie (this one reads TeddyCloud's log, optional).
+- Shows which original tonies are stored on your server, so you know what still plays without the internet, and switches the
+  connection to the Tonies cloud on and off.
 - Volume, tap direction and LED per box, plus an evening schedule.
 - Old content stays until the new one is built and checked. If TeddyCloud can't build a file, Teddy Manager does it itself.
 - Tells you when something is stuck, in the app, on your phone ([ntfy](https://ntfy.sh)) or through a webhook, e.g. to Home Assistant.
   Metrics for Prometheus, off by default.
-- Daily database backups, one encrypted file for moving to another machine, update from the app with an automatic way back.
+- Daily database backups, one encrypted file for moving to another machine, update from the app or by itself at night, with an automatic way back.
 
 ## What is installed where
 
@@ -94,7 +108,7 @@ lines in the file.
 | TeddyCloud's data, through its API | source, title and picture of the figures **you** set up, entries `tm-…` in `tonies.custom.json`, volume and light per box if you change them | `uninstall.sh` restores the state from before |
 | The machine itself | nothing. Only if you run `scripts/autoupdate.sh on`: two lines in your crontab | `scripts/autoupdate.sh off` or `uninstall.sh` |
 
-Original tonies, certificates and TeddyCloud's own settings are never changed. Everything Teddy Manager changes about a figure is
+Original tonies and certificates are never changed, and of TeddyCloud's own settings only the Tonies cloud, if you switch it. Everything Teddy Manager changes about a figure is
 listed under *Settings → Status → Changes in TeddyCloud*. Nothing runs without the container: stop it, and nothing is changed any more.
 
 ## Installation from a clone
@@ -121,7 +135,7 @@ docker compose pull && docker compose up -d
 | `TC_WEB_URL` | `https://<this address>:8443` | TeddyCloud's web interface, for the link in the settings |
 | `TEDDYCLOUD_DATA` | `../teddycloud/data` | Folder containing TeddyCloud's `library/`, `custom_img/`, `config/` |
 | `TEDDYCLOUD_NETWORK` | `teddynet` | External Docker network TeddyCloud is attached to |
-| `TC_URL` | `http://teddycloud:80` | TeddyCloud web API as seen from the container |
+| `TC_URL` | – | TeddyCloud's address as seen from the container. Empty: it is searched for, or entered in the app |
 | `TEDDYCLOUD_CONTAINER` | `teddycloud` | Container name, used to read its log for “last placed” |
 | `TC_LOG_URL` | (log service) | Set to empty to disable log reading (then also remove the `teddy-manager-logs` service) |
 | `IMAGE` | – | Use a published image instead of building locally |
@@ -134,7 +148,7 @@ docker compose pull && docker compose up -d
 **About the Docker socket:** only `teddy-manager-logs` has access to Docker ([source](app/helper.py)). It can do two things and takes
 no parameters for them: give out the log lines of the TeddyCloud container (“last placed”), and load the newest version of its own
 image and restart Teddy Manager with it. Only the manager can reach it, not your network. Without it (`install.sh -l`, or remove the
-service and set `TC_LOG_URL=`) everything else works the same.
+service and set `TC_LOG_URL=`) only two things are missing: updates from the app, and whether a box already has the current version.
 
 TeddyCloud may run without root (`PUID`/`PGID`): the manager gives its folders in the library to the same user.
 

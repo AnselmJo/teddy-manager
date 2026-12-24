@@ -4,7 +4,8 @@
 be installed from the app. Everything here needs only TeddyCloud's **address**: Teddy Manager keeps the songs itself, builds the tonies
 itself and uploads the finished files through TeddyCloud's own interface. It can run on a different machine, too.
 
-TeddyCloud is found if it is on the same machine or in the same Docker network. Otherwise the start page asks for its address.
+TeddyCloud is found if it is in the same Docker network, or on the same machine with its web interface on port 80 or 8443. Otherwise the
+start page asks for its address: the one you open TeddyCloud with in the browser.
 
 | Where | How |
 |---|---|

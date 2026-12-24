@@ -53,7 +53,7 @@ def world(request, tmp_path_factory):
         except httpx.HTTPError:
             pass
         time.sleep(0.2)
-    cloud.shared, cloud.base = shared, base
+    cloud.shared, cloud.base, cloud.env = shared, base, env
     yield cloud, c
     assert not cloud.asked_wrongly
     p.send_signal(signal.SIGTERM)
@@ -157,3 +157,18 @@ def test_take_over_a_figure(world):
     while time.time() < end and cloud.tags[ruid]["source"] != "lib://Eigene/Opas Geschichte.taf":
         time.sleep(0.2)
     assert cloud.tags[ruid]["source"] == "lib://Eigene/Opas Geschichte.taf" and os.path.exists(theirs)      # und ist nach dem Löschen wieder da
+
+
+def test_uninstall_leaves_nothing(world):
+    """Zuletzt: Was dem Benutzer gehört, bleibt; von uns bleibt nichts, auch kein leerer Ordner."""
+    cloud, c = world
+    before = sorted(os.listdir(cloud.library))
+    assert "_teddy-manager" in before or not cloud.shared
+    run = [sys.executable, "-m", "app.uninstall", "--files"]
+    dry = subprocess.run([*run, "--dry-run"], cwd=ROOT, env=cloud.env, capture_output=True, text=True, timeout=30)
+    assert dry.returncode == 0 and sorted(os.listdir(cloud.library)) == before, dry.stdout + dry.stderr
+    r = subprocess.run(run, cwd=ROOT, env=cloud.env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stdout + r.stderr
+    c.post("/api/sync")                                 # der noch laufende Teddy Manager richtet nichts wieder ein
+    time.sleep(1.5)
+    assert sorted(os.listdir(cloud.library)) == [n for n in before if n != "_teddy-manager"] and os.listdir(cloud.images) == []

@@ -43,6 +43,11 @@ jobs:
           if [ -n "${{ matrix.puid }}" ]; then
             sed -i 's/^    restart: unless-stopped/    environment: {PUID: ${{ matrix.puid }}, PGID: ${{ matrix.puid }}}\n    restart: unless-stopped/' docker-compose.yaml
           fi
+          # without a shared network Teddy Manager only gets to TeddyCloud through its published ports; with 0.7.0 only the encrypted one
+          if [ -n "${{ matrix.address }}" ]; then
+            sed -i -E 's/^    # ports:/    ports:/; s/^    #  - (80:80|8443:8443|443:443) .*/      - \1/' docker-compose.yaml
+            [ "${{ matrix.tag }}" != 0.7.0 ] || sed -i '/- 80:80/d' docker-compose.yaml
+          fi
           docker compose config --quiet
       # the first start of TeddyCloud creates RSA keys, which can take many minutes
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
