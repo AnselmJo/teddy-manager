@@ -18,7 +18,23 @@ def color_hex(color):
         return color.lower()
     return COLORS.get(color, COLORS["blau"])
 
-TC_URL = os.environ.get("TC_URL", "http://teddycloud:80")
+DATA_DIR = os.environ.get("DATA_DIR", "/data")
+
+
+def mounted(path):
+    """Ist hier ein Ordner von außen eingebunden? Sonst ginge alles darin mit dem Container verloren."""
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8") as f:
+            return any(line.split()[4].replace("\\040", " ") == path for line in f)
+    except (OSError, IndexError):
+        return os.path.ismount(path)
+
+
+# TeddyClouds Adresse. Ohne TC_URL sucht der Teddy Manager sie selbst oder fragt in der App danach (tc.find, tc.use).
+TC_URL_FIXED = bool(os.environ.get("TC_URL", "").strip())
+TC_URL = (os.environ.get("TC_URL", "").strip() or "http://teddycloud:80").rstrip("/")
+if "://" not in TC_URL:
+    TC_URL = "http://" + TC_URL
 # Adresse, unter der das Handy den Manager per HTTP erreicht (für die HTTP-Shortcuts-Konfiguration)
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
 # Port im Heimnetz (den Port im Container kennt das Handy nicht)
@@ -31,8 +47,9 @@ TC_WEB_URL = os.environ.get("TC_WEB_URL", "").rstrip("/")
 # Docker-Log-API für TeddyCloud (über docker-socket-proxy, nur lesend); leer = „Zuletzt aufgelegt“ aus
 TC_LOG_URL = os.environ.get("TC_LOG_URL", "")
 
-# TeddyCloud-Library (gemeinsames Volume). Wir schreiben ausschließlich in TM_SUB.
-LIB_DIR = os.environ.get("LIB_DIR", "/library")
+# TeddyClouds Library, wenn sie eingebunden ist, sonst ein eigener Ordner (dann werden fertige Tonies hochgeladen, transfer.py).
+# Wir schreiben ausschließlich in TM_SUB.
+LIB_DIR = os.environ.get("LIB_DIR") or ("/library" if mounted("/library") else os.path.join(DATA_DIR, "library"))
 # Unterstrich: andere Library-Scanner (z. B. teddycloud-companion) überspringen solche Ordner.
 # Ordnernamen: Standard für neue Installationen; ältere Installationen setzen TM_FOLDER/IMG_FOLDER in .env
 TM_SUB = os.environ.get("TM_FOLDER", "_teddy-manager")
@@ -43,15 +60,14 @@ UNITS_DIR = os.path.join(TM_DIR, "cache", "units")  # vorbereitete Kapitel (Auss
 YT_ORIGINALS = os.path.join(MEDIA_DIR, "originals", "youtube")  # geladene Audiospuren, unverändert
 TMP_DIR = os.path.join(TM_DIR, "tmp")
 
-# Bilder liegen in TeddyClouds custom_img (wird von TeddyCloud selbst ausgeliefert).
+# Bilder liegen in TeddyClouds custom_img (wird von TeddyCloud selbst ausgeliefert) oder werden dorthin hochgeladen.
 IMG_FOLDER = os.environ.get("IMG_FOLDER", "teddy-manager")
-IMG_DIR = os.environ.get("IMG_DIR", f"/custom_img/{IMG_FOLDER}")
+IMG_DIR = os.environ.get("IMG_DIR") or os.path.join("/custom_img" if mounted("/custom_img") else os.path.join(DATA_DIR, "custom_img"), IMG_FOLDER)
 IMG_TC_PREFIX = f"/custom_img/{IMG_FOLDER}"
 
-# TeddyCloud-Config, nur lesend (tonies.json für die Bildersuche).
+# TeddyCloud-Config, nur lesend (tonies.json für die Bildersuche). Nicht eingebunden = Liste über die Schnittstelle holen.
 TC_CONFIG_DIR = os.environ.get("TC_CONFIG_DIR", "/tc-config")
 
-DATA_DIR = os.environ.get("DATA_DIR", "/data")
 DB_PATH = os.path.join(DATA_DIR, "db.sqlite")
 BACKUP_DIR = os.path.join(DATA_DIR, "backups")
 YT_DIR = os.path.join(DATA_DIR, "ytdlp")          # yt-dlp-Umgebungen, cookies.txt, Selbsttest-Log

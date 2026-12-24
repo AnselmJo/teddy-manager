@@ -17,7 +17,7 @@ import threading
 import time
 import traceback
 
-from . import compat, config, db, journal, media, taf, tc
+from . import compat, config, db, journal, media, taf, tc, transfer
 
 log = logging.getLogger("builder")
 
@@ -230,6 +230,7 @@ def remove_old_build(old_source, new_source):
         os.remove(p)
         log.info("Alte TAF entfernt: %s", p)
     remove_sidecar(p)
+    transfer.remove("library", os.path.basename(old_source))
 
 
 def remove_sidecar(p):
@@ -281,6 +282,10 @@ def reconcile(tid, force=False):
             old_new = build(t, d["units"], d["key"])
             t = db.q1("SELECT * FROM tonies WHERE id=?", (tid,))
         source = t["built_source"]
+        if t["sent_hash"] != t["built_hash"] or transfer.STATE["library"] is not True:      # geteilter Ordner: einmal je Bau nachsehen
+            transfer.deliver("library", os.path.basename(source), new=t["sent_hash"] != t["built_hash"])
+            with db.tx() as c:
+                c.execute("UPDATE tonies SET sent_hash=? WHERE id=?", (t["built_hash"], tid))
     elif d["kind"] == "radio":
         source = d["station"]["url"]
     else:
@@ -290,6 +295,8 @@ def reconcile(tid, force=False):
     apply_key = _key([source, d["kind"], entry])
     info = tc.tag_info(ruid)
     in_sync = info.get("source", "") == source and (info.get("tonieInfo") or {}).get("model") == model
+    if transfer.STATE["custom_img"] is not True or apply_key != t["applied_key"]:
+        transfer.deliver("custom_img", os.path.basename(entry["pic"]))
     if force or apply_key != t["applied_key"] or not in_sync:
         live = d["kind"] == "radio"
         tc.content_set(ruid, source=source, tonie_model=model, live=live, nocloud=True)

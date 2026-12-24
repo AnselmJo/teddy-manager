@@ -3,7 +3,7 @@
 What comes next, most important first. No dates, this is a hobby project. Vote with a thumbs-up on the
 [issues](https://github.com/AnselmJo/teddy-manager/issues) or open a new one.
 
-## Done in 1.0.0
+## Done in 0.2.0
 
 - [x] Security review, encrypted secrets and backups, HTTPS
 - [x] Installer, uninstaller, setup check, update and restore in the app

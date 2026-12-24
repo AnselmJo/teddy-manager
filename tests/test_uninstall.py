@@ -21,6 +21,8 @@ def cloud(monkeypatch, tmp_path):
     done = {"set": {}, "deleted": [], "boxes": []}
     monkeypatch.setattr(tc, "ping", lambda: True)
     monkeypatch.setitem(tc.STATE, "auth", False)
+    for area in ("library", "custom_img"):
+        monkeypatch.setitem(uninstall.transfer.STATE, area, True)
     monkeypatch.setattr(tc, "tag_info", lambda ruid: tags[ruid])
     monkeypatch.setattr(tc, "content_state", lambda info: dict(info))
     monkeypatch.setattr(tc, "content_set", lambda ruid, action, **f: done["set"].update({ruid: (action, f)}))

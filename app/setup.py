@@ -6,11 +6,10 @@ import os
 import shutil
 import threading
 import time
-import uuid
 
 import httpx
 
-from . import config, media, selftest, tc
+from . import config, media, selftest, tc, toniesjson, transfer
 
 _lock = threading.Lock()
 _last = {"ts": 0.0, "checks": None}
@@ -23,32 +22,27 @@ def _teddycloud():
     return True, tc.STATE["version"] or ""
 
 
+def _data():
+    """Ohne Volume gingen Datenbank und Lieder beim nächsten Update verloren."""
+    return not os.path.exists("/.dockerenv") or config.mounted(config.DATA_DIR), ""
+
+
 def _library():
-    """Eigene Datei anlegen und in TeddyClouds Verzeichnisliste suchen."""
-    media.make_dir(config.BUILD_DIR)
-    name = f".setup-{uuid.uuid4().hex[:8]}.wav"
-    path = os.path.join(config.BUILD_DIR, name)
-    try:
-        with open(path, "wb") as f:
-            f.write(b"x")
-        return any(f.get("name") == name for f in tc.file_index(f"/{config.TM_SUB}/build")), ""
-    except tc.AuthRequired:
-        raise
-    except tc.TCError:       # Ordner gibt es bei TeddyCloud nicht
-        return False, ""
-    finally:
-        media.discard(path)
+    transfer.listing("library", fresh=True)
+    return True, "" if transfer.STATE["library"] else "upload"
 
 
 def _pictures():
     fname = media.coin_image("#1e3a8a")
-    r = httpx.get(f"{config.TC_URL}{config.IMG_TC_PREFIX}/{fname}", timeout=10, headers=tc.auth_headers())
+    transfer.listing("custom_img", fresh=True)
+    transfer.deliver("custom_img", fname)
+    r = httpx.get(f"{config.TC_URL}{config.IMG_TC_PREFIX}/{fname}", timeout=10, headers=tc.auth_headers(), verify=tc.verify())
     with open(os.path.join(config.IMG_DIR, fname), "rb") as f:
         return r.content == f.read(), f"HTTP {r.status_code}"
 
 
 def _figures():
-    return os.path.isfile(os.path.join(config.TC_CONFIG_DIR, "tonies.json")), ""
+    return toniesjson.available(), ""
 
 
 def _space():
@@ -58,7 +52,7 @@ def _space():
 
 # Reihenfolge wie angezeigt. need: Ohne diesen Punkt ergibt die Prüfung keinen Sinn.
 CHECKS = (("teddycloud", _teddycloud, None), ("library", _library, "teddycloud"), ("encode", lambda: (selftest.encode_ok(), ""), "library"),
-          ("pictures", _pictures, "teddycloud"), ("figures", _figures, None), ("space", _space, None))
+          ("pictures", _pictures, "teddycloud"), ("figures", _figures, None), ("space", _space, None), ("data", _data, None))
 
 
 def check(max_age=0):
@@ -76,6 +70,8 @@ def check(max_age=0):
                 except Exception as e:
                     ok, info = False, str(e)[:200]
             done[key] = ok
+            if key == "data" and ok:        # nur erwähnen, wenn etwas fehlt
+                continue
             out.append({"key": key, "ok": ok, "info": info})
         _last.update(ts=time.time(), checks=out)
         return out

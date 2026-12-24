@@ -63,10 +63,47 @@ class FakeTeddyCloud:
             taf.encode(form.getlist("source"), form["target"].lstrip("/"))
             return PlainTextResponse("OK")
 
+        def root(special):
+            return {"library": self.library, "custom_img": self.images}[special]
+
+        @app.post("/api/fileUpload")
+        async def upload(request: Request, special: str, path: str):
+            folder = os.path.join(root(special), path.strip("/"))
+            if not os.path.isdir(folder):
+                return PlainTextResponse("invalid path", 500)
+            for f in (await request.form()).getlist("file"):
+                with open(os.path.join(folder, f.filename), "wb") as out:
+                    out.write(await f.read())
+            return PlainTextResponse("OK")
+
+        @app.post("/api/dirCreate")
+        async def make(request: Request, special: str):
+            path = os.path.join(root(special), (await request.body()).decode())
+            if os.path.isdir(path):
+                return PlainTextResponse("exists", 500)
+            os.mkdir(path)
+            return PlainTextResponse("OK")
+
+        @app.post("/api/fileMove")
+        async def move(request: Request, special: str):
+            form = await request.form()
+            source, target = (os.path.join(root(special), form[k]) for k in ("source", "target"))
+            if os.path.exists(target):
+                return PlainTextResponse("exists", 500)
+            os.rename(source, target)
+            return PlainTextResponse("OK")
+
+        @app.post("/api/fileDelete")
+        async def remove(request: Request, special: str):
+            os.remove(os.path.join(root(special), (await request.body()).decode()))
+            return PlainTextResponse("OK")
+
         @app.get("/api/fileIndexV2")
-        def files(path: str = "/"):
-            folder, out = os.path.join(self.library, path.strip("/")), []
-            for e in os.scandir(folder) if os.path.isdir(folder) else ():
+        def files(path: str = "/", special: str = "library"):
+            folder, out = os.path.join(root(special), path.strip("/")), []
+            if not os.path.isdir(folder):
+                return HTMLResponse("<!doctype html>", 404)
+            for e in os.scandir(folder):
                 f = {"name": e.name, "date": int(e.stat().st_mtime), "size": e.stat().st_size, "isDir": e.is_dir()}
                 if e.name.endswith(".taf") and media.taf_ok(e.path):
                     f["tafHeader"] = {"valid": True, "trackSeconds": [s for s, _ in media.taf_info(e.path)["chapters"]]}
@@ -107,6 +144,10 @@ class FakeTeddyCloud:
         def audio(ruid: str):
             with open(os.path.join(self.library, self.tags[ruid]["source"][6:]), "rb") as f:
                 return Response(f.read()[4096:], media_type="audio/ogg")
+
+        @app.get("/api/toniesJson")
+        def tonies():
+            return [{"model": "10000001", "title": "Original", "audio_id": [], "category": "Hörspiele & Hörbücher"}]
 
         @app.get("/custom_img/{path:path}")
         def picture(path: str):

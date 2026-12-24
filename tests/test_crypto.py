@@ -81,7 +81,7 @@ def filled(monkeypatch):
 
 def test_backup_and_restore(filled, tmp_path):
     p = tmp_path / "b.tmb"
-    p.write_bytes(b"".join(backup.create("1.0.0", "passwort", with_media=True)))
+    p.write_bytes(b"".join(backup.create("0.2.0", "passwort", with_media=True)))
     assert b"Umzug" not in p.read_bytes() and b"geheim" not in p.read_bytes()
     with db.tx() as c:
         c.execute("DELETE FROM tonies")
@@ -100,7 +100,7 @@ def test_backup_and_restore(filled, tmp_path):
 
 def test_backup_has_no_secrets_and_restoring_keeps_the_pin(filled, tmp_path):
     p = tmp_path / "b.tar"
-    p.write_bytes(b"".join(backup.create("1.0.0", "")))
+    p.write_bytes(b"".join(backup.create("0.2.0", "")))
     assert b"geheim" not in p.read_bytes()
     with tarfile.open(p) as t:
         assert "db.sqlite" in t.getnames() and not any(n.startswith("media/") for n in t.getnames())
@@ -231,7 +231,7 @@ def test_ios_profile(certs):
 def test_no_backup_contains_secrets(filled, tmp_path, password):
     db.set_setting("pin_hash", "geheimer-hash")
     p = tmp_path / "b"
-    p.write_bytes(b"".join(backup.create("1.0.0", password)))
+    p.write_bytes(b"".join(backup.create("0.2.0", password)))
     plain = b"".join(vault.decrypt(str(p), password)) if password else p.read_bytes()
     assert b"SQLite format 3" in plain and b"Umzug" in plain
     for secret in (b"geheim", b"geheimer-hash", vault.MARK.encode(), db.get_setting("secret", "-kein-").encode()):

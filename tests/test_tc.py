@@ -2,6 +2,8 @@
 import httpx
 import pytest
 
+from fake_teddycloud import FakeTeddyCloud
+
 from app import config, db, tc
 
 
@@ -103,3 +105,43 @@ def test_unknown_tag_is_empty_and_errors_have_no_html(monkeypatch):
         with pytest.raises(tc.TCError) as e:
             call()
         assert "HTTP 500" in str(e.value) and "<" not in str(e.value)
+
+
+# ---------------------------------------------------------------- Adresse
+
+@pytest.fixture()
+def address(monkeypatch, tmp_path):
+    """Eine echte (nachgebildete) TeddyCloud unter einer Adresse, die niemand eingetragen hat."""
+    cloud = FakeTeddyCloud(str(tmp_path), str(tmp_path))
+    url = cloud.start()
+    monkeypatch.setattr(config, "TC_URL", "http://127.0.0.1:9")
+    monkeypatch.setattr(config, "TC_URL_FIXED", False)
+    before = dict(tc.STATE)
+    tc._reset_client()
+    yield url
+    cloud.server.should_exit = True
+    db.set_setting("tc_url", None)
+    tc.STATE.update(before)
+    tc._reset_client()
+
+
+def test_address_from_the_app(address):
+    db.set_setting("tc_user", "alt")
+    assert tc.use("127.0.0.1:9") is None and config.TC_URL.endswith(":9") and db.get_setting("tc_user") == "alt"
+    assert tc.use(address.removeprefix("http://") + "/") == address
+    assert config.TC_URL == address and tc.ping() and tc.STATE["version"] == "v0.7.1"
+    assert db.get_setting("tc_user") is None                # Zugangsdaten gehen nicht an eine andere Adresse
+
+
+@pytest.mark.parametrize("text", ["", "file:///etc/passwd", "http://user:pw@127.0.0.1", "://", "http://[", "a b"])
+def test_nonsense_is_no_address(address, text):
+    assert tc.use(text) is None and db.get_setting("tc_url") is None
+
+
+def test_teddycloud_is_found(address, monkeypatch):
+    monkeypatch.setattr(tc, "_gateway", lambda: [address])
+    probe = tc._is_teddycloud
+    monkeypatch.setattr(tc, "_is_teddycloud", lambda url: url == address and probe(url))
+    assert tc.find() and config.TC_URL == address
+    monkeypatch.setattr(config, "TC_URL_FIXED", True)
+    assert not tc.find()                                    # in der Compose-Datei festgelegt

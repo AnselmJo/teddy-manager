@@ -166,6 +166,7 @@ MIGRATIONS = [
     ("media", "cat_at", "REAL"),                             # Zeitpunkt der automatischen Einordnung (NULL = offen)
     ("media", "cat_manual", "INTEGER NOT NULL DEFAULT 0"),   # 1 = von Hand gesetzt, Automatik lässt den Titel in Ruhe
     ("media", "ai_at", "REAL"),                              # Zeitpunkt, zu dem eine KI den Titel bewertet hat
+    ("tonies", "sent_hash", "TEXT NOT NULL DEFAULT ''"),     # Stand, den TeddyCloud nachweislich hat (transfer.py)
     ("tonies", "category_id", "INTEGER"),                    # Thema des Tonies (Vorauswahl beim Hinzufügen)
 ]
 
@@ -319,14 +320,14 @@ def init():
     c.close()
     reopen()
     for r in q(f"SELECT key, value FROM settings WHERE key IN ({','.join('?' * len(SEALED))})", SEALED):
-        if r["value"] and not r["value"].startswith(vault.MARK):       # aus Versionen vor 1.0
+        if r["value"] and not r["value"].startswith(vault.MARK):       # aus Versionen vor 0.2
             set_setting(r["key"], r["value"])
     if repaired:
         set_setting("repaired", json.dumps(repaired))
 
 
 SEALED = ("tc_pass", "ai_key", "yt_token", "notify_url")     # liegen verschlüsselt in der Datenbank (vault)
-SECRETS = ("secret", "pin_hash", *SEALED)                    # verlassen das Gerät nie, auch nicht in einer Sicherung
+SECRETS = ("secret", "pin_hash", "marker", *SEALED)          # verlassen das Gerät nie, auch nicht in einer Sicherung
 
 
 def get_setting(key, default=None):
@@ -418,7 +419,8 @@ def replace_with(source):
     for k, v in current.items():        # stehen in keiner Sicherung – sonst wäre z. B. die PIN danach aus
         if v is not None:
             set_setting(k, v)
-    with tx() as c:                     # was die Figuren vor uns hatten, weiß der bisherige Stand besser als eine alte Sicherung
+    with tx() as c:                     # nachsehen, was TeddyCloud wirklich hat; und was die Figuren vor uns hatten, weiß der bisherige Stand besser als eine alte Sicherung
+        c.execute("UPDATE tonies SET sent_hash=''")
         c.executemany("DELETE FROM journal WHERE ruid=?", [(r,) for r in {j["ruid"] for j in journal}])
         c.executemany("INSERT INTO journal(ts,ruid,action,before,after,first) VALUES(:ts,:ruid,:action,:before,:after,:first)", journal)
     return kept

@@ -11,7 +11,7 @@ import logging
 import threading
 import time
 
-from . import db, taf, tc
+from . import db, taf, tc, transfer
 
 log = logging.getLogger("compat")
 READS = (("tags", tc.tag_index), ("files", lambda: tc.file_index("/")), ("boxes", tc.boxes))
@@ -100,7 +100,7 @@ def encoder_ok():
 
 def encode(sources, target, seconds, valid):
     """Kodieren und prüfen. Klappt es über TeddyCloud nicht, dann selbst. valid(): Ergebnis brauchbar?"""
-    if encoder() == "teddycloud":
+    if encoder() == "teddycloud" and transfer.shared():     # ohne geteilten Ordner kommt TeddyCloud nicht an die Lieder
         try:
             tc.encode(sources, target, timeout=180 + seconds / 3)
             if valid():

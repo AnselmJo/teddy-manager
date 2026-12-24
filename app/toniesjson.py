@@ -3,16 +3,45 @@ import json
 import logging
 import os
 import threading
+import time
 
-from . import config
+from . import config, tc
 
 log = logging.getLogger("toniesjson")
 _lock = threading.Lock()
 _cache = {"mtime": None, "items": [], "by_model": {}, "by_audio": {}, "pics": set()}
 
 
-def _load():
+def _path():
     path = os.path.join(config.TC_CONFIG_DIR, "tonies.json")
+    return path if os.path.isfile(path) else os.path.join(config.DATA_DIR, "tonies.json")
+
+
+def available():
+    if not os.path.isfile(_path()):
+        fetch()
+    return os.path.isfile(_path())
+
+
+def fetch(max_age=0):
+    """TeddyClouds Konfiguration ist nicht eingebunden: Liste über die Schnittstelle holen."""
+    path = os.path.join(config.DATA_DIR, "tonies.json")
+    if _path() != path or (max_age and os.path.isfile(path) and time.time() - os.path.getmtime(path) < max_age):
+        return
+    try:
+        raw = tc.tonies_json()
+        if not isinstance(json.loads(raw), list):
+            raise TypeError
+    except (tc.TCError, TypeError, ValueError) as e:
+        log.warning("Liste der Original-Tonies nicht geladen: %s", e)
+        return
+    with open(path + ".tmp", "wb") as f:
+        f.write(raw)
+    os.replace(path + ".tmp", path)
+
+
+def _load():
+    path = _path()
     try:
         mtime = os.path.getmtime(path)
     except OSError:

@@ -16,8 +16,11 @@ Anmeldung bei HTTP 401 mit den hinterlegten Zugangsdaten. STATE hält fest, ob T
 import json
 import logging
 import os
+import re
+import socket
 import threading
 import time
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -44,7 +47,14 @@ _shared = {"client": None}
 RETRIES = (0.5, 1.5, 4.0)       # Wartezeiten zwischen Versuchen bei Netzwerkfehlern
 
 
+def verify():
+    """TeddyClouds Zertifikat ist immer selbst ausgestellt. Sicherer als http ist es trotzdem."""
+    return not config.TC_URL.startswith("https:")
+
+
 def credentials():
+    if db.get_setting("tc_url"):        # in der App gewählt: Zugangsdaten aus der Compose-Datei gehören zu einer anderen Adresse
+        return (db.get_setting("tc_user") or "").strip(), db.get_setting("tc_pass") or ""
     return ((db.get_setting("tc_user") or os.environ.get("TC_USER", "")).strip(),
             db.get_setting("tc_pass") or os.environ.get("TC_PASS", ""))
 
@@ -53,7 +63,7 @@ def _client(timeout=None):
     """Gemeinsamer Client (Verbindungen und Anmelde-Cookie werden wiederverwendet)."""
     with _lock:
         if _shared["client"] is None:
-            _shared["client"] = httpx.Client(base_url=config.TC_URL, timeout=30.0,
+            _shared["client"] = httpx.Client(base_url=config.TC_URL, timeout=30.0, verify=verify(),
                                              limits=httpx.Limits(max_connections=8, max_keepalive_connections=4))
         return _shared["client"]
 
@@ -132,7 +142,7 @@ def auth_headers():
 
 
 def request(method, path, *, params=None, data=None, json_body=None, content=None, headers=None, timeout=30.0,
-            idempotent=None):
+            idempotent=None, files=None):
     """Anfrage mit Wiederholung bei Netzwerkfehlern und Anmeldung bei 401. Gibt die Antwort (jeder Status) zurück.
     Nicht idempotente Anfragen (POST) werden nur wiederholt, wenn die Verbindung gar nicht zustande kam."""
     idempotent = method == "GET" if idempotent is None else idempotent
@@ -144,7 +154,7 @@ def request(method, path, *, params=None, data=None, json_body=None, content=Non
     while True:
         try:
             r = _client().request(method, path, params=params, data=data, json=json_body, content=content,
-                                  headers=headers, timeout=timeout)
+                                  headers=headers, timeout=timeout, files=files)
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError, httpx.ReadError,
                 httpx.ReadTimeout, httpx.PoolTimeout) as e:
             safe = idempotent or isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
@@ -273,8 +283,39 @@ def encode(sources, target, timeout):
         raise TCError(f"Kodieren fehlgeschlagen: {r.text.strip()[:300]}")
 
 
-def file_index(path):
-    return _json(_call("GET", "/api/fileIndexV2", params={"special": "library", "path": path}), "fileIndexV2", "files")
+def file_index(path, area="library"):
+    return _json(_call("GET", "/api/fileIndexV2", params={"special": area, "path": path}), "fileIndexV2", "files")
+
+
+def make_dir(path, area="library"):
+    """Meldet einen Fehler, wenn es den Ordner schon gibt – ob er da ist, zeigt sich beim Hochladen."""
+    request("POST", "/api/dirCreate", params={"special": area}, content=path.encode(), idempotent=True)
+
+
+def upload(area, folder, source, name):
+    with open(source, "rb") as f:
+        r = request("POST", "/api/fileUpload", params={"special": area, "path": "/" + folder},
+                    files={"file": (name, f, "application/octet-stream")}, timeout=120)
+    if r.status_code != 200:
+        raise TCError(f"Hochladen zu TeddyCloud fehlgeschlagen (HTTP {r.status_code}){_reason(r)}")
+
+
+def move_file(source, target, area="library"):
+    _call("POST", "/api/fileMove", params={"special": area}, data={"source": source, "target": target})
+
+
+def delete_file(path, area="library"):
+    _call("POST", "/api/fileDelete", params={"special": area}, content=path.encode())
+
+
+def delete_dir(path, area="library"):
+    """Nur leere Ordner."""
+    request("POST", "/api/dirDelete", params={"special": area}, content=path.encode())
+
+
+def tonies_json():
+    """TeddyClouds Liste der Original-Tonies als Bytes."""
+    return _call("GET", "/api/toniesJson", timeout=60).content
 
 
 def custom_upsert(entry):
@@ -336,7 +377,7 @@ def has_json_store():
 def events():
     """Live-Ereignisse als (Name, Daten). Endet mit einer Ausnahme, wenn die Verbindung abbricht.
     Nur für Versionen mit has_json_store(): In älteren kann eine dauerhafte Verbindung TeddyCloud blockieren."""
-    with httpx.Client(base_url=config.TC_URL, headers=auth_headers(), timeout=httpx.Timeout(45, connect=5)) as c:   # Lebenszeichen alle 15 s
+    with httpx.Client(base_url=config.TC_URL, verify=verify(), headers=auth_headers(), timeout=httpx.Timeout(45, connect=5)) as c:   # Lebenszeichen alle 15 s
         with c.stream("GET", "/api/sse") as r:
             if r.status_code != 200:
                 raise TCError(f"TeddyCloud GET /api/sse -> HTTP {r.status_code}")
@@ -365,6 +406,68 @@ def ping():
         return False
 
 
+# ---------------------------------------------------------------- Adresse
+
+def _is_teddycloud(url):
+    try:
+        with httpx.Client(base_url=url, timeout=httpx.Timeout(6, connect=2), verify=not url.startswith("https:")) as c:
+            r = c.get("/api/settings/get/internal.version.id")
+            if r.status_code == 401:        # Anmeldung nötig
+                return isinstance(c.get("/api/auth/status").json(), dict)
+            return r.status_code == 200 and bool(re.fullmatch(r"[\w.+-]{2,60}", r.text.strip()))
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        return False
+
+
+def use(text):
+    """Adresse aus der App übernehmen, wenn dort eine TeddyCloud antwortet. „192.168.1.5“ genügt. -> Adresse oder None"""
+    text = text.strip().rstrip("/")
+    try:
+        parts = urlsplit(text if "://" in text else "http://" + text)
+        parts.port      # noqa: B018 – wirft bei Unsinn
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
+        return None
+    for url in [f"{parts.scheme}://{parts.netloc}"] if "://" in text else [f"http://{parts.netloc}", f"https://{parts.netloc}", f"https://{parts.hostname}:8443"]:
+        if _is_teddycloud(url):
+            if url != config.TC_URL:
+                for key in ("tc_user", "tc_pass"):      # gehören zur bisherigen Adresse
+                    db.set_setting(key, None)
+            _set(url)
+            db.set_setting("tc_url", url)
+            return url
+    return None
+
+
+def _set(url):
+    config.TC_URL = url
+    STATE.update(ok=None, auth=False, version=None, error="")
+    _reset_client()
+
+
+def find():
+    """TeddyCloud suchen: im selben Docker-Netz oder auf demselben Gerät."""
+    if config.TC_URL_FIXED or db.get_setting("tc_url"):
+        return False
+    for url in ("http://teddycloud", "http://host.docker.internal", *_gateway()):
+        if _is_teddycloud(url):
+            log.info("TeddyCloud gefunden: %s", url)
+            if url != config.TC_URL:
+                _set(url)
+            return True
+    return False
+
+
+def _gateway():
+    """Das Gerät, auf dem der Container läuft."""
+    try:
+        with open("/proc/net/route", encoding="ascii") as f:
+            return ["http://" + socket.inet_ntoa(bytes.fromhex(x.split()[2])[::-1]) for x in f if x.split()[1] == "00000000"][:1]
+    except (OSError, IndexError, ValueError):
+        return []
+
+
 _pings = []
 
 
@@ -374,9 +477,12 @@ def on_ping(cb):
 
 
 def _monitor():
+    if db.get_setting("tc_url") and not config.TC_URL_FIXED:
+        _set(db.get_setting("tc_url"))
     while True:
         try:
-            ping()
+            if not ping() and find():
+                ping()
             for cb in list(_pings):
                 cb()
         except Exception:

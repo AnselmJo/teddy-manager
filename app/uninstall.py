@@ -10,7 +10,7 @@ import os
 import shutil
 import sys
 
-from . import boxplan, builder, config, db, tc
+from . import boxplan, builder, config, db, tc, transfer
 
 FLAG = "uninstalled"        # hält den laufenden Teddy Manager davon ab, alles gleich wieder einzurichten
 
@@ -62,6 +62,10 @@ def main(argv):
             do(f"delete {path}")
             if not dry:
                 shutil.rmtree(path, ignore_errors=True)
+    if files and not failed and not (transfer.shared("library") and transfer.shared("custom_img")):
+        do("delete what was uploaded to TeddyCloud")
+        if not dry:
+            transfer.remove_all()
     if files and failed:
         print("Songs and pictures are kept because not everything could be restored.")
     return 1 if failed else 0

@@ -2,7 +2,7 @@
 
 All notable changes to Teddy Manager. Versions follow [Semantic Versioning](https://semver.org).
 
-## 1.0.0
+## 0.2.0
 
 **Please update.** This release closes several security holes. In 0.1.x, a website opened by anybody in your home network could
 have triggered actions in Teddy Manager, up to installing software in its container.

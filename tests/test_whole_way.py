@@ -1,10 +1,13 @@
 """Der ganze Weg vom Upload bis zur Figur: echter Start über `python -m app` gegen eine nachgebildete TeddyCloud."""
+import io
 import os
+import random
 import signal
 import socket
 import subprocess
 import sys
 import time
+import wave
 
 import httpx
 import pytest
@@ -21,20 +24,24 @@ def free_port():
         return s.getsockname()[1]
 
 
-@pytest.fixture(scope="module")
-def world(tmp_path_factory):
+@pytest.fixture(scope="module", params=["shared folders", "only the address"])
+def world(request, tmp_path_factory):
+    shared = request.param == "shared folders"
     base = tmp_path_factory.mktemp("world")
     lib, img = base / "library", base / "custom_img"
     lib.mkdir()
     img.mkdir()
     cloud = FakeTeddyCloud(str(lib), str(img))
     mp = pytest.MonkeyPatch()
-    mp.setattr(config, "LIB_DIR", str(lib))             # der Encoder der Nachbildung arbeitet in derselben Bibliothek
+    mp.setattr(config, "LIB_DIR", str(lib))             # der Encoder der Nachbildung arbeitet in ihrer Bibliothek
     mp.setattr(config, "UNITS_DIR", str(base / "units"))
     (base / "units").mkdir()
     port = free_port()
-    env = {**os.environ, "DATA_DIR": str(base / "data"), "LIB_DIR": str(lib), "IMG_DIR": str(img / "teddy-manager"), "TC_CONFIG_DIR": str(base),
-           "PLUGIN_DIR": str(base / "plugins"), "TC_URL": cloud.start(), "HOST": "127.0.0.1", "HTTP_PORT": str(port), "HTTPS_PORT_INTERNAL": "0", "UPDATE_REPO": ""}
+    env = {k: v for k, v in os.environ.items() if k not in ("LIB_DIR", "IMG_DIR", "TC_CONFIG_DIR")}
+    env |= {"DATA_DIR": str(base / "data"), "PLUGIN_DIR": str(base / "plugins"), "TC_URL": cloud.start(), "HOST": "127.0.0.1", "HTTP_PORT": str(port),
+            "HTTPS_PORT_INTERNAL": "0", "UPDATE_REPO": "", "DEBOUNCE_S": "1"}
+    if shared:
+        env |= {"LIB_DIR": str(lib), "IMG_DIR": str(img / "teddy-manager"), "TC_CONFIG_DIR": str(base)}
     p = subprocess.Popen([sys.executable, "-m", "app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     c = httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=30)
     end = time.time() + 20
@@ -45,11 +52,20 @@ def world(tmp_path_factory):
         except httpx.HTTPError:
             pass
         time.sleep(0.2)
+    cloud.shared, cloud.base = shared, base
     yield cloud, c
     p.send_signal(signal.SIGTERM)
     assert p.wait(10) in (0, -signal.SIGTERM)           # hält zügig an, docker stop wartet nur 10 s
     cloud.server.should_exit = True
     mp.undo()
+
+
+def test_way_to_teddycloud_is_found_out(world):
+    cloud, c = world
+    checks = {x["key"]: x for x in c.get("/api/setup").json()["checks"]}
+    assert checks["library"]["info"] == ("" if cloud.shared else "upload")
+    assert checks["pictures"]["ok"] and checks["encode"]["ok"]
+    assert os.path.isdir(cloud.base / "data" / "library") != cloud.shared
 
 
 def test_from_upload_to_playback(world):
@@ -84,3 +100,32 @@ def test_pages_of_every_area_answer(world):
                  "/api/settings", "/api/setup", "/api/updates", "/api/update", "/api/status", "/api/journal", "/api/report", "/api/adopt", "/api/backup/size",
                  "/api/boxes", "/api/media/duplicates", "/api/sources", "/api/sources/available", "/api/images", "/api/events", "/api/import/settings", "/static/lang/fr.json"):
         assert c.get(path).status_code == 200, path
+
+
+def test_lost_files_are_uploaded_again(world):
+    """TeddyCloud neu aufgesetzt, Bibliothek leer: Beim nächsten Abgleich ist alles wieder da."""
+    cloud, c = world
+    if cloud.shared:
+        pytest.skip("nur beim Hochladen")
+    song = io.BytesIO()
+    with wave.open(song, "wb") as w:
+        w.setparams((1, 2, 8000, 0, "NONE", ""))
+        w.writeframes(bytes(random.Random(1).randrange(256) for _ in range(48000)))
+    mid = c.post("/api/media", files=[("files", ("lied.wav", song.getvalue(), "audio/wav"))]).json()["results"][0]["media"]["id"]
+    t = c.post("/api/tonies", json={"uid": "E00403500CCC0002", "name": "Kommt wieder", "color": "rot"}).json()
+    c.put(f"/api/tonies/{t['id']}/playlist", json={"media_ids": [mid]})
+    c.post(f"/api/tonies/{t['id']}/publish")
+    path = os.path.join(cloud.library, "_teddy-manager", "build", "0002-kommt-wieder.taf")
+
+    def wait():
+        end = time.time() + 20
+        while time.time() < end and not (os.path.exists(path) and c.get(f"/api/tonies/{t['id']}").json()["status"] == "ok"):
+            time.sleep(0.2)
+        return os.path.exists(path)
+    now = c.get(f"/api/tonies/{t['id']}").json()
+    assert wait(), (now["status"], now.get("error"), os.listdir(os.path.dirname(path)))
+    os.remove(path)
+    c.get("/api/setup", params={"fresh": 1})            # liest TeddyClouds Liste neu
+    c.post("/api/sync")
+    assert wait()
+    c.delete(f"/api/tonies/{t['id']}")

@@ -22,7 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import admin, boxlog, boxplan, builder, categories, compat, config, db, duplicates, fast, journal, media, plugin, podcasts, security, setup, sources, tc, tls, toniesjson, watch, youtube
+from . import admin, boxlog, boxplan, builder, categories, compat, config, db, duplicates, fast, journal, media, plugin, podcasts, security, setup, sources, tc, tls, toniesjson, transfer, watch, youtube
 from .builder import worker
 
 VERSION = open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "VERSION")).read().strip()
@@ -282,6 +282,17 @@ def teddycloud_status():
     return tc_status()
 
 
+@app.post("/api/teddycloud/address")
+def teddycloud_address(body: dict = Body(...)):
+    need(not config.TC_URL_FIXED, "Die Adresse ist in der Compose-Datei festgelegt (TC_URL).")
+    need(tc.use(str(body.get("url") or "")[:200]), "Unter dieser Adresse antwortet keine TeddyCloud.")
+    transfer.reset()
+    tc.ping()
+    compat.watch()
+    worker.mark_all(0)
+    return tc_status()
+
+
 @app.post("/api/teddycloud/login")
 def teddycloud_login(body: dict = Body(...)):
     """Zugangsdaten, falls in TeddyCloud die Web-Anmeldung eingeschaltet ist (leer = keine Anmeldung)."""
@@ -307,6 +318,7 @@ def teddycloud_tonies_update():
     try:
         tc.update_tonies_json()
         tc.reload_tonies()
+        toniesjson.fetch()
     except tc.TCError as e:
         raise HTTPException(502, str(e)) from e
     return {"ok": True}
@@ -354,7 +366,7 @@ def settings_get(request: Request):
 def setup_check(fresh: int = 0):
     """Einrichtung prüfen (Verbindung, gemeinsame Ordner, Kodieren) – für den ersten Start und „TeddyCloud“ in den Einstellungen."""
     checks = setup.check(0 if fresh else 60)
-    return {"checks": checks, "ok": all(c["ok"] for c in checks if c["key"] not in ("figures", "space")),
+    return {"checks": checks, "address": config.TC_URL, "fixed": config.TC_URL_FIXED, "ok": all(c["ok"] for c in checks if c["key"] not in ("figures", "space")),
             "songs": db.q1("SELECT COUNT(*) n FROM media WHERE deleted_at IS NULL")["n"], "pin_set": bool(db.get_setting("pin_hash"))}
 
 
@@ -1394,9 +1406,10 @@ def yt_album(browse_id: str):
 async def proxy_audio(url, request, media_type=None):
     """Audio durchreichen – mit Range-Anfragen, damit der Mini-Player spulen kann."""
     headers = {"Range": request.headers["range"]} if "range" in request.headers else {}
-    if url.startswith(config.TC_URL):
+    own = url.startswith(config.TC_URL + "/")
+    if own:
         headers.update(tc.auth_headers())
-    client = httpx.AsyncClient(timeout=30, follow_redirects=True)
+    client = httpx.AsyncClient(timeout=30, follow_redirects=True, verify=tc.verify() if own else True)
     upstream = await client.send(client.build_request("GET", url, headers=headers), stream=True)
     if upstream.status_code >= 400:
         await upstream.aclose()
@@ -1972,6 +1985,7 @@ def housekeeping():
                 purge()
                 journal.prune()
                 tls.refresh()
+                toniesjson.fetch(7 * 86400)
                 last_day = day
             worker.mark_all(0)  # Abgleich prüfen (z. B. nach TeddyCloud-Neustart oder -Update)
         except Exception:

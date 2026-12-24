@@ -10,7 +10,8 @@ import sys
 import time
 import wave
 
-from . import config, media, tc
+from . import config, media, tc, transfer
+from . import taf as own
 
 
 def encode_ok(timeout=120):
@@ -22,7 +23,12 @@ def encode_ok(timeout=120):
             w.setnchannels(2), w.setsampwidth(2), w.setframerate(48000)
             w.writeframes(struct.pack("<hh", 0, 0) * 48000)
         rel = f"{config.TM_SUB}/build/{name}"
-        tc.encode([rel + ".wav"], rel + ".taf", timeout=timeout)
+        if transfer.shared():
+            tc.encode([rel + ".wav"], rel + ".taf", timeout=timeout)
+        else:                       # selbst bauen und zur Probe hochladen
+            own.encode([rel + ".wav"], rel + ".taf")
+            transfer.deliver("library", name + ".taf", new=True)
+            transfer.remove("library", name + ".taf")
         return os.path.getsize(taf) > 4096
     finally:
         for p in (wav, taf, taf + ".json"):

@@ -102,6 +102,7 @@ def test_own_encoder_steps_in(cloud, monkeypatch):
         done.append("teddycloud")
         raise tc.TCError("TeddyCloud nicht erreichbar (ReadError: )")
     monkeypatch.setattr(tc, "encode", broken)
+    monkeypatch.setitem(compat.transfer.STATE, "library", True)
     monkeypatch.setattr(compat.taf, "encode", lambda *a: done.append("own"))
     for _ in range(3):
         compat.encode(["a"], "b", 1, lambda: True)

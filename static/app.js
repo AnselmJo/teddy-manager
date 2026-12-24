@@ -581,14 +581,24 @@ function tonieTile(x) {
 }
 
 /* ---------- Erste Schritte ---------- */
-function checkRow(c) {
+/* Adresse der TeddyCloud: nur nötig, wenn sie nicht von selbst gefunden wird */
+function addressForm(address, done) {
+  const url = h("input", { type: "text", value: address || "", placeholder: "192.168.1.5", "aria-label": t("tcAddress"), inputmode: "url", autocapitalize: "off", autocomplete: "off", spellcheck: "false" });
+  const save = async () => { await api("/api/teddycloud/address", { method: "POST", json: { url: url.value } }); toast(t("connected")); done(); };
+  url.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+  return h("div", { class: "input-row" }, url, btn("check", t("connect"), save, "btn primary"));
+}
+
+function checkRow(c, d = {}, again) {
   const bad = c.ok === false;
   const soft = c.key === "figures" || c.key === "space";
-  const info = (c.key === "teddycloud" && c.ok) || c.key === "space" ? c.info : "";
+  const info = c.key === "library" ? (c.ok ? t(c.info ? "wayUpload" : "wayShared") : "") : (c.key === "teddycloud" && c.ok) || c.key === "space" ? c.info : "";
+  const noAddress = bad && c.key === "teddycloud";
   return h("li", { class: "row nav-row" },
     icon(c.ok ? "circle-check" : bad ? "triangle-alert" : "circle", c.ok ? "ok-ic" : bad && !soft ? "err-ic" : "muted"),
     h("div", { class: "main" }, h("div", { class: "t" }, t("chk_" + c.key), info ? h("span", { class: "muted small" }, " · " + info) : ""),
-      bad ? h("div", { class: "s wrap" }, t("fix_" + c.key), c.info && !info ? h("div", { class: "small" }, "(" + srv(c.info) + ")") : "") : ""));
+      bad ? h("div", { class: "s wrap" }, noAddress && d.fixed ? t("fixedAddress", { x: d.address }) : t("fix_" + c.key),
+        noAddress && !d.fixed && again ? addressForm("", again) : "", c.info && !info ? h("div", { class: "small" }, "(" + srv(c.info) + ")") : "") : ""));
 }
 
 /* Leere App: in drei Schritten zum ersten Tonie; meldet zuerst, falls TeddyCloud oder die Ordner nicht passen */
@@ -604,7 +614,7 @@ function welcomeCard() {
     card.replaceChildren(h("h3", { class: "first" }, t("welcome")), h("ul", { class: "list steps" },
       step(1, d.ok, t("stepConnect"), d.ok ? t("stepConnected") : t("stepProblem"),
         d.ok ? "" : btn("refresh-cw", t("checkAgain"), () => load(true), "btn small-btn")),
-      ...(d.ok ? [] : problems.map(checkRow)),
+      ...(d.ok ? [] : problems.map((c) => checkRow(c, d, () => load(true)))),
       step(2, d.songs > 0, t("stepSongs"), d.songs ? t("stepSongsDone", { n: d.songs }) : t("stepSongsText"),
         h("a", { class: "btn small-btn" + (d.ok && !d.songs ? " primary" : ""), href: "#bibliothek" }, icon("music"), t("library"))),
       step(3, false, t("stepFigure"), t("stepFigureText"),
@@ -1811,7 +1821,9 @@ async function viewTeddyCloud(st, untested) {
   const checks = h("ul", { class: "list card nav-list" }, h("li", { class: "row nav-row muted" }, icon("circle"), t("checking")));
   const runChecks = async (fresh) => {
     const d = await api("/api/setup" + (fresh ? "?fresh=1" : ""), { quiet: true }).catch(() => null);
-    if (d) checks.replaceChildren(...d.checks.map(checkRow), navRow("refresh-cw", t("checkAgain"), "", null, () => runChecks(true)));
+    if (d) checks.replaceChildren(...d.checks.map((c) => checkRow(c, d, () => runChecks(true))), d.fixed || !d.checks[0].ok ? "" : navRow("pencil", t("tcAddress"), d.address.replace(/^http:\/\//, ""), null, () => {
+      const s = openSheet(t("tcAddress"), addressForm(d.address, () => { closeSheet(); runChecks(true); })); return s;
+    }), navRow("refresh-cw", t("checkAgain"), "", null, () => runChecks(true)));
   };
   runChecks();
   show("einstellungen", status, checks,
