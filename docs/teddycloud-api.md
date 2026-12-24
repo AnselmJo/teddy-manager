@@ -41,3 +41,5 @@ Tested with 0.7.0, 0.7.1 and the `develop` branch (CI runs every week).
 - `<file>.taf.json` next to a file is only listed once the file itself is gone.
 - Up to 0.7.1, a setting changed twice within about a tenth of a second can jump back. Read it again after saving (fixed in `develop`).
 - `internal.last_ruid` only changes when a *different* figure is placed, and is forgotten when TeddyCloud restarts.
+- The image `0.7.1_alpine` crashes with every `fileEncode` (0.7.0, the normal 0.7.1 and `develop` don't). Teddy Manager notices the lost
+  connection and uses its own encoder from then on.

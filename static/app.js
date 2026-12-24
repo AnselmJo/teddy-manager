@@ -1526,7 +1526,7 @@ async function doUpload(files, progress, album) {
   progress.replaceChildren();
   toast(dot(t("newN", { n: ok }), dup ? t("dupN", { n: dup }) : "", bad.length ? t("errN", { n: bad.length }) + ": " + bad.join("; ") : ""),
     { err: bad.length > 0, ms: bad.length ? 9000 : 3500 });
-  viewLibrary();
+  if (ok || dup) viewLibrary();
   return !bad.length;
 }
 

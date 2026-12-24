@@ -16,7 +16,7 @@ have triggered actions in Teddy Manager, up to installing software in its contai
 - The downloaded backup no longer contains the PIN, TeddyCloud's password, the AI key or the import token.
 - Addresses of podcasts, stations and pictures can't point to the container itself or to its log service. Playlists disguised as
   audio files can't pull in other files. Size limits for uploads, episodes and pictures.
-- The AI key is not sent to a new address unless you enter it again.
+- The AI key and TeddyCloud's password are not sent to a new address unless you enter them again.
 - The container runs with fewer privileges. “Last placed” uses a small service of its own that only gives out TeddyCloud's log,
   instead of a proxy that could read the settings of all containers.
 - Updated libraries (FastAPI, Pillow and others) with fixes for known vulnerabilities.
