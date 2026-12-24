@@ -6,7 +6,7 @@ import os
 import shutil
 import time
 
-from . import builder, config, db, media, security, tc, toniesjson
+from . import builder, config, db, media, security, tc, toniesjson, transfer
 
 log = logging.getLogger("sources")
 _cache = {}
@@ -81,7 +81,7 @@ OWN_BUILD = config.TM_SUB + "/build/"     # von einem früheren Teddy Manager, d
 
 def candidates():
     """Figuren mit eigenem Inhalt, die jemand in TeddyCloud eingerichtet hat und die hier noch fehlen."""
-    ours = {r["uid"] for r in db.q("SELECT uid FROM tonies WHERE deleted_at IS NULL")}
+    ours = {r["uid"] for r in db.q("SELECT uid FROM tonies WHERE deleted_at IS NULL OR applied_key<>'deleted'")}     # auch, was gerade erst gelöscht wird
     out = []
     for tag in tc.tag_index():
         uid, source = str(tag.get("uid") or "").replace(":", "").upper(), tag.get("source") or ""
@@ -91,11 +91,12 @@ def candidates():
         rel = source[6:] if source.startswith("lib://") else None
         if rel and (rel.startswith("by/") or rel.startswith(config.TM_SUB + "/") and not rel.startswith(OWN_BUILD)):
             continue
-        is_file = bool(rel) and rel.lower().endswith(".taf") and media.is_taf(os.path.join(config.LIB_DIR, rel))
+        is_file = bool(rel) and rel.lower().endswith(".taf") and (media.is_taf(os.path.join(config.LIB_DIR, rel)) if transfer.shared() else bool(tag.get("valid")))
         if not is_file and not source.startswith(("http://", "https://")):
             continue
         name = info.get("episode") or info.get("series") or (os.path.splitext(os.path.basename(rel))[0] if rel else "Radio")
         out.append({"uid": uid, "ruid": tag.get("ruid"), "name": str(name)[:60], "source": source, "radio": not is_file,
+                    "audio": str(tag.get("audioUrl") or "").replace("&skip_header=true", "").replace("?skip_header=true", "?"),
                     "picture": info.get("picture") if str(info.get("picture") or "").startswith("http") else None})
     return out
 
@@ -113,6 +114,30 @@ def keep(rel):
     return os.path.relpath(new, config.LIB_DIR)
 
 
+def fetch(item):
+    """Ohne geteilten Ordner: Datei von TeddyCloud holen. Sie kommt als unser gebauter Tonie zurück, Byte für Byte gleich –
+    die Box muss also nichts neu laden. -> (Pfad unter den eigenen Medien, neue Quelle)"""
+    folder = os.path.join(config.MEDIA_DIR, "geschichten")
+    media.make_dir(folder)
+    media.make_dir(config.BUILD_DIR)
+    name = f"{item['uid'][-4:].lower()}-{media.slugify(item['name'], 40)}.taf"
+    path = media.unique_path(folder, name[:-4], ".taf")
+    try:
+        tc.download(item["audio"], path)
+        if not media.taf_ok(path):
+            raise ValueError("Die Datei ist unvollständig angekommen.")
+    except Exception:
+        media.discard(path)
+        raise
+    built = os.path.join(config.BUILD_DIR, name)
+    media.discard(built)
+    try:
+        os.link(path, built)
+    except OSError:
+        shutil.copy2(path, built)
+    return os.path.relpath(path, config.LIB_DIR), builder.OWN + name
+
+
 def adopt(item, name=None, color=None):
     """Figur übernehmen. Der Inhalt bleibt, wie er ist: Neu gebaut wird erst, wenn ihn jemand ändert."""
     uid = item["uid"]
@@ -126,7 +151,9 @@ def adopt(item, name=None, color=None):
     else:
         rel = item["source"][6:]
         title = tag_titles().get(rel)
-        if rel.startswith(OWN_BUILD):       # gebaute Dateien ersetzt der nächste Bau, der Titel braucht eine eigene
+        if not transfer.shared():
+            rel, item["source"] = fetch(item)
+        elif rel.startswith(OWN_BUILD):       # gebaute Dateien ersetzt der nächste Bau, der Titel braucht eine eigene
             rel = keep(rel)
         info = source_info(rel, title)
         mid, _ = import_whole(rel, info=info)

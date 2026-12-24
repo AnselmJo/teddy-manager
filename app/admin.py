@@ -226,7 +226,7 @@ def adopt(body: dict = Body(...)):
             continue
         try:
             done.append(sources.adopt(item, str(want.get("name") or "") or None))
-        except (OSError, ValueError, IndexError, KeyError):
+        except (OSError, ValueError, IndexError, KeyError, tc.TCError, httpx.HTTPError):
             log.exception("Übernehmen fehlgeschlagen: %s", item["uid"])
             failed.append({"name": item["name"]})
     return {"adopted": done, "failed": failed}

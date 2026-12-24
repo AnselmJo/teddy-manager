@@ -1,0 +1,24 @@
+# https://developers.home-assistant.io/docs/apps/configuration
+name: Teddy Manager
+version: "0.2.0"
+slug: teddy_manager
+description: Fill your own tonies from your phone. Needs TeddyCloud.
+url: https://github.com/AnselmJo/teddy-manager
+image: ghcr.io/anselmjo/teddy-manager
+arch: [aarch64, amd64]
+init: false
+startup: application
+boot: auto
+webui: "http://[HOST]:[PORT:8000]"
+watchdog: "http://[HOST]:[PORT:8000]/api/health"
+ports:
+  8000/tcp: 8090
+  8443/tcp: 8490
+ports_description:
+  8000/tcp: Web interface
+  8443/tcp: Web interface, secure connection (recording, offline, NFC)
+environment:
+  PUBLIC_PORT: "8090"
+  PUBLIC_HTTPS_PORT: "8490"
+  UPDATES_BY: Home Assistant
+  UPDATE_REPO: ""

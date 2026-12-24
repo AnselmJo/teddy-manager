@@ -2,6 +2,7 @@
 import io
 import os
 import random
+import shutil
 import signal
 import socket
 import subprocess
@@ -130,3 +131,29 @@ def test_lost_files_are_uploaded_again(world):
     c.post("/api/sync")
     assert wait()
     c.delete(f"/api/tonies/{t['id']}")
+
+
+def test_take_over_a_figure(world):
+    """Was jemand in TeddyCloud schon eingerichtet hat, bleibt Byte für Byte gleich – die Box lädt nichts neu."""
+    cloud, c = world
+    uid, ruid = "E00403500CCC0003", "0300cc0c500304e0"
+    os.makedirs(os.path.join(cloud.library, "Eigene"), exist_ok=True)
+    theirs = os.path.join(cloud.library, "Eigene", "Opas Geschichte.taf")
+    shutil.copy(os.path.join(ROOT, "tests", "fixtures", "three-chapters.taf"), theirs)
+    cloud.tags[ruid] = {"source": "lib://Eigene/Opas Geschichte.taf", "tonie_model": "", "live": False, "nocloud": True}
+    assert [f["name"] for f in c.get("/api/adopt").json()["figures"]] == ["Opas Geschichte"]
+    r = c.post("/api/adopt", json={"figures": [{"uid": uid}]}).json()
+    assert len(r["adopted"]) == 1 and not r["failed"], r
+    end = time.time() + 15
+    while time.time() < end and (t := c.get(f"/api/tonies/{r['adopted'][0]}").json())["status"] != "ok":
+        time.sleep(0.2)
+    assert t["status"] == "ok", (t["status"], t.get("error"))
+    source = cloud.tags[ruid]["source"]
+    assert source == ("lib://Eigene/Opas Geschichte.taf" if cloud.shared else "lib://_teddy-manager/build/0003-opas-geschichte.taf")
+    with open(theirs, "rb") as a, open(os.path.join(cloud.library, source[6:]), "rb") as b:
+        assert a.read() == b.read()
+    c.delete(f"/api/tonies/{t['id']}")
+    end = time.time() + 15
+    while time.time() < end and cloud.tags[ruid]["source"] != "lib://Eigene/Opas Geschichte.taf":
+        time.sleep(0.2)
+    assert cloud.tags[ruid]["source"] == "lib://Eigene/Opas Geschichte.taf" and os.path.exists(theirs)      # und ist nach dem Löschen wieder da

@@ -403,8 +403,8 @@ _update_cache = {"ts": 0, "data": None}
 
 @app.get("/api/update-check")
 def update_check():
-    """Neue Version auf GitHub? (nur wenn UPDATE_REPO gesetzt ist, z. B. „user/teddy-manager“; 6 h zwischengespeichert)"""
-    repo = os.environ.get("UPDATE_REPO", "")
+    """Neue Version auf GitHub? (UPDATE_REPO leer = nicht nachsehen; 6 h zwischengespeichert)"""
+    repo = os.environ.get("UPDATE_REPO", "AnselmJo/teddy-manager")
     if not repo:
         return {"enabled": False, "current": VERSION}
     if time.time() - _update_cache["ts"] > 6 * 3600:
@@ -503,7 +503,7 @@ def updates_info():
     auto = read("autoupdate.json") or {}
     image = os.environ.get("IMAGE", "")
     return {"auto": auto, "teddy_manager": read("update-teddy-manager.json"), "teddycloud": read("update-teddycloud.json"),
-            "source": "github" if image.startswith("ghcr.io/") else "local", "image": image, "version": VERSION,
+            "source": "github" if image.startswith("ghcr.io/") else "local" if "IMAGE" in os.environ else "docker", "by": config.UPDATES_BY, "image": image, "version": VERSION,
             "tc_version": tc.STATE["version"]}
 
 
@@ -944,8 +944,7 @@ def _ingest(tmp_path, orig_name, kind, sha, album, album_pos):
             return "neu", db.q1("SELECT * FROM media WHERE id=?", (dup["id"],)), ""
         return "doppelt", dup, ""
     try:
-        meta = media.read_metadata(tmp_path, orig_name)
-        meta["duration"] = meta["duration"] or media.add_length(tmp_path)
+        meta = media.read_metadata(tmp_path, orig_name, ours=True)
     except Exception as e:
         os.remove(tmp_path)
         log.warning("Upload %s abgelehnt: %s", orig_name, e)
@@ -2022,6 +2021,7 @@ def purge():
         p = config.inside(config.IMG_DIR, i["file"])
         if p and os.path.exists(p):
             os.remove(p)
+            transfer.remove("custom_img", i["file"])
     with db.tx() as c:
         c.execute("DELETE FROM stations WHERE deleted_at IS NOT NULL AND deleted_at < ?", (cutoff,))
         c.execute("DELETE FROM import_jobs WHERE status IN ('done','cancelled','error') AND updated < ?",
@@ -2047,6 +2047,7 @@ def housekeeping():
                 except Exception as e:      # aufräumen trotzdem – vielleicht ist nur die Platte voll
                     log.error("Sicherung fehlgeschlagen: %s", e)
                 purge()
+                transfer.tidy()
                 journal.prune()
                 boxlog.prune()
                 tls.refresh()

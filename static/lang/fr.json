@@ -511,7 +511,7 @@
  "chk_data": "Tes données sont conservées",
  "fix_data": "Le dossier /data n’est pas un volume. Chansons et réglages seraient perdus à la prochaine mise à jour. Recrée le conteneur avec « -v teddy-manager:/data ».",
  "fixedAddress": "Le tout premier démarrage de TeddyCloud prend plusieurs minutes. Sinon, vérifie l’adresse dans le fichier compose (TC_URL) : {x}",
- "tcAddress": "Adresse de TeddyCloud",
+ "tcAddress": "Adresse",
  "connect": "Connecter",
  "record": "Enregistrer",
  "recording": "Enregistrement",
@@ -533,5 +533,7 @@
  "toniesCloud": "Cloud Tonies",
  "toniesCloudText": "TeddyCloud s’en sert pour charger les nouveaux Tonies d’origine et les enregistre sur ton serveur. Désactivé : seuls ceux déjà enregistrés fonctionnent. Tes propres Tonies n’en ont pas besoin.",
  "updNightly": "Mettre à jour automatiquement la nuit",
- "updNightlyText": "Vers 4 h, après une sauvegarde. Si la nouvelle version ne démarre pas, l’ancienne revient."
+ "updNightlyText": "Vers 4 h, après une sauvegarde. Si la nouvelle version ne démarre pas, l’ancienne revient.",
+ "updBy": "Les nouvelles versions s’installent dans {x}.",
+ "updDocker": "Pour mettre à jour, télécharge la nouvelle image et recrée le conteneur. Tes données restent dans le volume."
 }

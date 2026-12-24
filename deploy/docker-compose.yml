@@ -1,0 +1,25 @@
+# Teddy Manager on its own: for Portainer, Dockge, Synology, TrueNAS or any other machine with Docker.
+# It only needs TeddyCloud's address. It is found on the same machine, otherwise the app asks for it.
+name: teddy-manager
+services:
+  teddy-manager:
+    container_name: teddy-manager
+    image: ghcr.io/anselmjo/teddy-manager:latest
+    ports:
+      - "8090:8000"
+      - "8490:8443"       # secure connection (recording, offline, NFC)
+    environment:
+      TZ: Europe/Berlin
+      PUBLIC_PORT: "8090"           # change these two together with the ports above
+      PUBLIC_HTTPS_PORT: "8490"
+      # TC_URL: http://192.168.1.5  # only to fix TeddyCloud's address here instead of in the app
+    volumes:
+      - data:/data
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    restart: unless-stopped
+
+volumes:
+  data:

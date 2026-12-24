@@ -46,6 +46,14 @@ def _index(area, remote):
     return tc.file_index(path, area)
 
 
+def exists(rel):
+    """Gibt es diese Datei in TeddyClouds Library?"""
+    if shared():
+        return os.path.exists(config.inside(config.LIB_DIR, rel))
+    folder, _, name = rel.strip("/").rpartition("/")
+    return any(f.get("name") == name for f in (_index("library", folder) if folder else tc.file_index("/")))
+
+
 def listing(area, fresh=False):
     """{Name: Größe} der Dateien, die TeddyCloud in unserem Ordner sieht. Stellt dabei fest, ob er geteilt ist."""
     folder, remote = (f() for f in AREAS[area])
@@ -108,12 +116,29 @@ def deliver(area, name, new=False):
 
 
 def remove(area, name):
-    """Datei auch bei TeddyCloud löschen (bei geteiltem Ordner ist sie mit unserer schon weg)."""
-    with _lock:
-        if shared(area) or name not in listing(area):
-            return
-        tc.delete_file(f"{AREAS[area][1]()}/{name}", area)
-        _lists.pop(area, None)
+    """Datei auch bei TeddyCloud löschen (bei geteiltem Ordner ist sie mit unserer schon weg). Klappt es nicht, räumt tidy() auf."""
+    try:
+        with _lock:
+            for n in () if shared(area) else {name, name + ".json"} & set(listing(area)):       # .json legt TeddyCloud daneben
+                tc.delete_file(f"{AREAS[area][1]()}/{n}", area)
+                _lists[area][1].pop(n, None)
+    except tc.TCError as e:
+        log.warning("%s bei TeddyCloud nicht gelöscht: %s", name, e)
+
+
+def tidy():
+    """Einmal am Tag: Hochgeladenes löschen, das es hier nicht mehr gibt und das keine Figur mehr spielt (z. B. nach einem Abbruch)."""
+    try:
+        with _lock:
+            if shared("library"):
+                return
+            used = {str(t.get("source") or "").rpartition("/")[2] for t in tc.tag_index()}
+            for name in list(listing("library", fresh=True)):
+                base = name.removesuffix(".json")
+                if base not in used and not os.path.exists(os.path.join(config.BUILD_DIR, base)):
+                    remove("library", name)
+    except tc.TCError as e:
+        log.info("Aufräumen verschoben: %s", e)
 
 
 def remove_all():

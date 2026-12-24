@@ -511,7 +511,7 @@
  "chk_data": "Je gegevens blijven bewaard",
  "fix_data": "De map /data is geen volume. Liedjes en instellingen gaan bij de volgende update verloren. Maak de container opnieuw aan met “-v teddy-manager:/data”.",
  "fixedAddress": "De allereerste start van TeddyCloud duurt een paar minuten. Controleer anders het adres in het compose-bestand (TC_URL): {x}",
- "tcAddress": "Adres van TeddyCloud",
+ "tcAddress": "Adres",
  "connect": "Verbinden",
  "record": "Opnemen",
  "recording": "Opname",
@@ -533,5 +533,7 @@
  "toniesCloud": "Tonies-cloud",
  "toniesCloudText": "Hiermee laadt TeddyCloud nieuwe originele Tonies en slaat ze op je server op. Uit: alleen wat al is opgeslagen speelt. Je eigen Tonies hebben de cloud niet nodig.",
  "updNightly": "’s Nachts automatisch bijwerken",
- "updNightlyText": "Rond 4 uur, met eerst een back-up. Start de nieuwe versie niet, dan komt de oude terug."
+ "updNightlyText": "Rond 4 uur, met eerst een back-up. Start de nieuwe versie niet, dan komt de oude terug.",
+ "updBy": "Nieuwe versies installeer je in {x}.",
+ "updDocker": "Haal voor een update de nieuwe image op en maak de container opnieuw aan. Je gegevens blijven in het volume."
 }

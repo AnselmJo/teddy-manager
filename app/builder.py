@@ -138,6 +138,9 @@ def tonie_pic(t):
     return img["file"] if img else media.coin_image(config.color_hex(t["color"]))
 
 
+OWN = f"lib://{config.TM_SUB}/build/"
+
+
 def lib_path(source):
     if source and source.startswith("lib://"):
         return config.inside(config.LIB_DIR, source[len("lib://"):])
@@ -243,9 +246,8 @@ def before_us(ruid):
     """Was die Figur hatte, bevor sie hier eingerichtet wurde (leer, wenn es das nicht mehr gibt)."""
     old = journal.original(ruid) or {}
     source = old.get("source") or ""
-    path = lib_path(source)
     ours = source.startswith(f"lib://{config.TM_SUB}/") or old.get("tonie_model", "").startswith(config.MODEL_PREFIX)
-    if ours or (path and not os.path.exists(path)) or not (source or old.get("tonie_model")):
+    if ours or (source.startswith("lib://") and not transfer.exists(source[6:])) or not (source or old.get("tonie_model")):
         return {"source": "", "tonie_model": ""}
     return old
 
@@ -282,7 +284,8 @@ def reconcile(tid, force=False):
             old_new = build(t, d["units"], d["key"])
             t = db.q1("SELECT * FROM tonies WHERE id=?", (tid,))
         source = t["built_source"]
-        if t["sent_hash"] != t["built_hash"] or transfer.STATE["library"] is not True:      # geteilter Ordner: einmal je Bau nachsehen
+        # Übernommene Figuren liegen woanders in der Bibliothek und gehören uns nicht; bei geteiltem Ordner einmal je Bau nachsehen
+        if source.startswith(OWN) and (t["sent_hash"] != t["built_hash"] or transfer.STATE["library"] is not True):
             transfer.deliver("library", os.path.basename(source), new=t["sent_hash"] != t["built_hash"])
             with db.tx() as c:
                 c.execute("UPDATE tonies SET sent_hash=? WHERE id=?", (t["built_hash"], tid))

@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>teddy-manager</Name>
+  <Repository>ghcr.io/anselmjo/teddy-manager:latest</Repository>
+  <Registry>https://github.com/AnselmJo/teddy-manager/pkgs/container/teddy-manager</Registry>
+  <Network>bridge</Network>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/AnselmJo/teddy-manager/issues</Support>
+  <Project>https://github.com/AnselmJo/teddy-manager</Project>
+  <Overview>Fill your own tonies from your phone: upload or record songs, sort them, put the figure on the box. A small web app next to TeddyCloud, which has to run somewhere in your network.</Overview>
+  <Category>MediaApp:Music Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8000]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/AnselmJo/teddy-manager/main/deploy/unraid/teddy-manager.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/AnselmJo/teddy-manager/main/static/icons/icon-512.png</Icon>
+  <ExtraParams>--security-opt=no-new-privileges --cap-drop=ALL --cap-add=CHOWN --cap-add=DAC_OVERRIDE --cap-add=FOWNER</ExtraParams>
+  <Requires>TeddyCloud 0.7.0 or newer. If it isn't found, enter its address on Teddy Manager's start page.</Requires>
+  <Config Name="Web interface" Target="8000" Default="8090" Mode="tcp" Description="Open this port in the browser" Type="Port" Display="always" Required="true" Mask="false">8090</Config>
+  <Config Name="Secure web interface" Target="8443" Default="8490" Mode="tcp" Description="HTTPS, needed for recording, offline songs and NFC" Type="Port" Display="always" Required="false" Mask="false">8490</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/teddy-manager" Mode="rw" Description="Songs, settings and backups" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/teddy-manager</Config>
+  <Config Name="Announced port" Target="PUBLIC_PORT" Default="8090" Description="The same port as Web interface" Type="Variable" Display="advanced" Required="false" Mask="false">8090</Config>
+  <Config Name="Announced secure port" Target="PUBLIC_HTTPS_PORT" Default="8490" Description="The same port as Secure web interface" Type="Variable" Display="advanced" Required="false" Mask="false">8490</Config>
+  <Config Name="TeddyCloud's address" Target="TC_URL" Default="" Description="Optional, for example http://192.168.1.5. Empty: it is searched for, or you enter it in the app" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Updates" Target="UPDATES_BY" Default="Unraid" Description="Name shown in Settings, Updates" Type="Variable" Display="advanced-hide" Required="false" Mask="false">Unraid</Config>
+</Container>

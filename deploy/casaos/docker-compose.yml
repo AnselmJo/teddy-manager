@@ -1,0 +1,55 @@
+# CasaOS and ZimaOS: App Store → Custom Install → Import → paste this file
+name: teddy-manager
+services:
+  teddy-manager:
+    container_name: teddy-manager
+    image: ghcr.io/anselmjo/teddy-manager:0.2.0
+    network_mode: bridge
+    ports:
+      - target: 8000
+        published: "8090"
+        protocol: tcp
+      - target: 8443
+        published: "8490"
+        protocol: tcp
+    environment:
+      TZ: $TZ
+      PUBLIC_PORT: "8090"
+      PUBLIC_HTTPS_PORT: "8490"
+      UPDATES_BY: CasaOS
+    volumes:
+      - type: bind
+        source: /DATA/AppData/$AppID/data
+        target: /data
+    restart: unless-stopped
+    x-casaos:
+      ports:
+        - container: "8000"
+          description: {en_US: Web interface, de_DE: Weboberfläche}
+        - container: "8443"
+          description: {en_US: "Web interface, secure connection", de_DE: "Weboberfläche, sichere Verbindung"}
+      volumes:
+        - container: /data
+          description: {en_US: "Songs, settings and backups", de_DE: "Lieder, Einstellungen und Sicherungen"}
+x-casaos:
+  id: io.github.anselmjo.teddy-manager
+  architectures: [amd64, arm64]
+  main: teddy-manager
+  index: /
+  port_map: "8090"
+  scheme: http
+  author: AnselmJo
+  developer: AnselmJo
+  category: Media
+  icon: https://raw.githubusercontent.com/AnselmJo/teddy-manager/main/static/icons/icon-512.png
+  title:
+    en_US: Teddy Manager
+  tagline:
+    en_US: Fill your own tonies from your phone
+    de_DE: Eigene Tonies am Handy befüllen
+  description:
+    en_US: "A small web app next to TeddyCloud: upload or record songs, sort them, put the figure on the box. Needs TeddyCloud."
+    de_DE: "Kleine Web-App neben TeddyCloud: Lieder hochladen oder aufnehmen, sortieren, Figur auf die Box. Braucht TeddyCloud."
+  version: "0.2.0"
+  website: https://github.com/AnselmJo/teddy-manager
+  repo: https://github.com/AnselmJo/teddy-manager

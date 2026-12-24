@@ -130,5 +130,6 @@ def test_recording_without_length(tmp_path):
     p = tmp_path / "aufnahme"
     p.write_bytes(raw)
     assert not float(media.probe(str(p))["format"].get("duration") or 0)
-    assert abs(media.add_length(str(p)) - 3) < 0.2
+    assert abs(media.read_metadata(str(p), "Fremd.webm")["duration"] - 3) < 0.2 and p.read_bytes() == raw      # Fremdes bleibt unverändert
+    assert abs(media.read_metadata(str(p), "Oma.webm", ours=True)["duration"] - 3) < 0.2
     assert abs(float(media.probe(str(p))["format"]["duration"]) - 3) < 0.2 and [f.name for f in tmp_path.iterdir()] == ["aufnahme"]

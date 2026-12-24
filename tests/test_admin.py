@@ -128,6 +128,7 @@ def existing(monkeypatch):
             {"uid": "E0040350AD0B0004", "source": "", "tonieInfo": None},
             {"uid": "E0040350AD0B0005", "source": "lib://../../etc/passwd", "tonieInfo": {}}, {"uid": 5}]
     monkeypatch.setattr(tc, "tag_index", lambda: list(tags))
+    monkeypatch.setitem(sources.transfer.STATE, "library", True)
     marked = []
     monkeypatch.setattr(builder.worker, "mark", lambda tid, *a, **k: marked.append(tid))
     yield marked

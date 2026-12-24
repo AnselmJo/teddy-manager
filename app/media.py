@@ -228,6 +228,9 @@ def add_length(path):
         if duration:
             os.replace(out, path)
         return duration
+    except Exception as e:          # dann bleibt sie, wie sie ist
+        log.info("Länge nicht ergänzt: %s", e)
+        return 0
     finally:
         discard(out)
 
@@ -240,8 +243,9 @@ def _tags(info):
     return tags
 
 
-def read_metadata(path, orig_name):
-    """-> dict(title, artist, album, track, duration, chapters, cover). Wirft ValueError bei Nicht-Audio."""
+def read_metadata(path, orig_name, ours=False):
+    """-> dict(title, artist, album, track, duration, chapters, cover). Wirft ValueError bei Nicht-Audio.
+    ours: Die Datei gehört uns und darf dabei repariert werden (add_length)."""
     info = probe(path)
     if not any(s.get("codec_type") == "audio" for s in info.get("streams", [])):
         raise ValueError("Die Datei enthält keine Tonspur.")
@@ -257,7 +261,7 @@ def read_metadata(path, orig_name):
         chapters = [{"title": (c.get("tags") or {}).get("title", ""), "start": float(c["start_time"]),
                      "end": float(c["end_time"])} for c in info["chapters"]]
     if duration <= 0:
-        duration = measure_duration(path)
+        duration = (add_length(path) if ours else 0) or measure_duration(path)
     stem = os.path.splitext(orig_name)[0]
     title, artist = tags.get("title", "").strip(), tags.get("artist", "").strip()
     if not title:

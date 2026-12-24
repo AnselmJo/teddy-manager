@@ -321,6 +321,16 @@ def upload(area, folder, source, name):
         raise TCError(f"Hochladen zu TeddyCloud fehlgeschlagen (HTTP {r.status_code}){_reason(r)}")
 
 
+def download(path, target):
+    """Datei von TeddyCloud holen."""
+    with _client().stream("GET", path, headers=auth_headers(), timeout=60) as r:
+        if r.status_code != 200:
+            raise TCError(f"TeddyCloud antwortet mit HTTP {r.status_code}")
+        with open(target, "wb") as f:
+            for chunk in r.iter_bytes(1 << 16):
+                f.write(chunk)
+
+
 def move_file(source, target, area="library"):
     _call("POST", "/api/fileMove", params={"special": area}, data={"source": source, "target": target})
 
@@ -483,11 +493,16 @@ def _set(url):
     _reset_client()
 
 
+# TeddyCloud als App in Home Assistant (mrueg/hassos-addons): Der Name besteht aus dem Kürzel der Quelle und dem der App
+HOME_ASSISTANT = ("http://ff7725ba-teddycloud", "http://local-teddycloud")
+
+
 def find():
     """TeddyCloud suchen: im selben Docker-Netz oder auf demselben Gerät."""
     if config.TC_URL_FIXED or db.get_setting("tc_url"):
         return False
-    for url in ("http://teddycloud", "http://host.docker.internal", *_gateway()):
+    for url in ("http://teddycloud", *(HOME_ASSISTANT if os.environ.get("SUPERVISOR_TOKEN") else ()),
+                *(f"{scheme}{host}{port}" for host in ("host.docker.internal", *_gateway()) for scheme, port in (("http://", ""), ("https://", ":8443")))):
         if _is_teddycloud(url):
             log.info("TeddyCloud gefunden: %s", url)
             if url != config.TC_URL:
@@ -500,7 +515,7 @@ def _gateway():
     """Das Gerät, auf dem der Container läuft."""
     try:
         with open("/proc/net/route", encoding="ascii") as f:
-            return ["http://" + socket.inet_ntoa(bytes.fromhex(x.split()[2])[::-1]) for x in f if x.split()[1] == "00000000"][:1]
+            return [socket.inet_ntoa(bytes.fromhex(x.split()[2])[::-1]) for x in f if x.split()[1] == "00000000"][:1]
     except (OSError, IndexError, ValueError):
         return []
 

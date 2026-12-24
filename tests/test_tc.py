@@ -139,7 +139,7 @@ def test_nonsense_is_no_address(address, text):
 
 
 def test_teddycloud_is_found(address, monkeypatch):
-    monkeypatch.setattr(tc, "_gateway", lambda: [address])
+    monkeypatch.setattr(tc, "_gateway", lambda: [address.removeprefix("http://")])
     probe = tc._is_teddycloud
     monkeypatch.setattr(tc, "_is_teddycloud", lambda url: url == address and probe(url))
     assert tc.find() and config.TC_URL == address

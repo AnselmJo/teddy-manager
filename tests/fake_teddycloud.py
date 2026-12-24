@@ -28,7 +28,7 @@ class FakeTeddyCloud:
         valid = bool(path) and media.taf_ok(path)
         c = self.custom.get(t["tonie_model"]) or {}
         return {"ruid": ruid, "uid": tc.ruid_to_uid(ruid), "source": t["source"], "live": t["live"], "nocloud": t["nocloud"], "exists": valid, "valid": valid,
-                "audioUrl": f"/content/{ruid}/audio.ogg", "trackSeconds": [t for t, _ in media.taf_info(path)["chapters"]] if valid else [],
+                "audioUrl": f"/content/download/{ruid[:8].upper()}/{ruid[8:].upper()}?overlay=&skip_header=true", "trackSeconds": [t for t, _ in media.taf_info(path)["chapters"]] if valid else [],
                 "tonieInfo": {"model": t["tonie_model"], "series": c.get("series", ""), "episode": c.get("episodes", ""),
                                                                       "picture": c.get("pic", ""), "tracks": c.get("tracks", [])}}
 
@@ -99,6 +99,14 @@ class FakeTeddyCloud:
             os.remove(os.path.join(root(special), (await request.body()).decode()))
             return PlainTextResponse("OK")
 
+        @app.post("/api/dirDelete")
+        async def remove_dir(request: Request, special: str):
+            try:
+                os.rmdir(os.path.join(root(special), (await request.body()).decode()))
+            except OSError as e:
+                return PlainTextResponse(str(e), 500)
+            return PlainTextResponse("OK")
+
         @app.get("/api/fileIndexV2")
         def files(path: str = "/", special: str = "library"):
             folder, out = os.path.join(root(special), path.strip("/")), []
@@ -142,14 +150,14 @@ class FakeTeddyCloud:
         def ok():
             return PlainTextResponse("OK")
 
-        @app.get("/content/{ruid}/audio.ogg")
-        def audio(ruid: str):
-            with open(os.path.join(self.library, self.tags[ruid]["source"][6:]), "rb") as f:
-                return Response(f.read()[4096:], media_type="audio/ogg")
-
         @app.get("/api/toniesJson")
         def tonies():
             return [{"model": "10000001", "title": "Original", "audio_id": [], "category": "Hörspiele & Hörbücher"}]
+
+        @app.get("/content/download/{a}/{b}")
+        def download(a: str, b: str, skip_header: bool = False, tracks: str = ""):
+            with open(os.path.join(self.library, self.tags[(a + b).lower()]["source"][6:]), "rb") as f:
+                return Response(f.read()[4096 if skip_header or tracks else 0:], media_type="audio/ogg")
 
         @app.get("/custom_img/{path:path}")
         def picture(path: str):

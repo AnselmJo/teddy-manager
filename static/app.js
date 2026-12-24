@@ -1849,7 +1849,8 @@ async function viewUpdates() {
     can.possible ? h("div", { class: "card" }, chk.newer ? "" : h("p", {}, icon("circle-check", "sm"), " ", t("upd_current")),
       h("label", { class: "toggle compact" }, h("span", {}, icon("moon"), t("updNightly")), h("input", { type: "checkbox", checked: can.auto,
         onchange: (e) => api("/api/settings/auto-update", { method: "POST", json: { on: e.target.checked } }).then(() => toast(t("saved"))) })),
-      h("p", { class: "muted small" }, t("updNightlyText"))) : h("div", { class: "card" },
+      h("p", { class: "muted small" }, t("updNightlyText"))) : u.by ? h("p", { class: "muted small center" }, t("updBy", { x: u.by }))
+    : u.source === "docker" ? h("div", { class: "card" }, h("p", {}, t("updDocker")), cmd("docker pull ghcr.io/anselmjo/teddy-manager")) : h("div", { class: "card" },
       h("p", {}, icon(auto.teddy_manager ? "circle-check" : "circle", "sm"), " ",
         auto.teddy_manager ? t("updAutoOn", { d: auto.day || 1, h: auto.hour ?? 4 }) + (auto.teddycloud ? "" : " " + t("updOnlyTm")) : t("updAutoOff")),
       h("p", { class: "muted small" }, u.source === "github" ? t("updFromGithub") : t("updLocal")),

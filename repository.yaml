@@ -1,0 +1,4 @@
+# Makes this repository usable as an app (add-on) repository in Home Assistant, see deploy/README.md
+name: Teddy Manager
+url: https://github.com/AnselmJo/teddy-manager
+maintainer: Anselm Josek <190026541+AnselmJo@users.noreply.github.com>
